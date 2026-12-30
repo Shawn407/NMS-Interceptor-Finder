@@ -1,0 +1,69 @@
+{
+  "fixtureVersion": 2,
+  "kind": "synthetic",
+  "galaxy": 0,
+  "axisBounds": [[-2048, 2047], [-128, 127], [-2048, 2047]],
+  "indicesPerRegion": 767,
+  "notes": "各场景使用独立的空项目。只统计合成候选地址，不运行游戏。null 预算表示查完指定范围。drop-memory 表示丢弃工作内存，只保留紧凑进度。",
+  "scopes": {
+    "A": {"center": [20, -2, 7], "r": 1},
+    "B": {"center": [21, -2, 7], "r": 1},
+    "large": {"center": [20, -2, 7], "r": 2},
+    "one": {"center": [20, -2, 7], "r": 0},
+    "corner": {"center": [2047, 127, -2048], "r": 1}
+  },
+  "stepFields": ["scopeId", "budgetOrAll", "expectedNewOrUnspecified"],
+  "scenarios": [
+    {
+      "id": "shift-and-return",
+      "steps": [["A", null, 20709], ["B", null, 6903], ["A", 10000, 0]],
+      "unique": 27612
+    },
+    {
+      "id": "last-partial-batch",
+      "steps": [["A", 10000, 10000], ["A", 10000, 10000], ["A", 10000, 709], ["A", 10000, 0]],
+      "unique": 20709
+    },
+    {
+      "id": "grow-and-shrink",
+      "steps": [["one", null, 767], ["A", null, 19942], ["large", null, 75166], ["one", null, 0]],
+      "unique": 95875
+    },
+    {
+      "id": "clipped-corner",
+      "steps": [["corner", null, 6136]],
+      "unique": 6136
+    },
+    {
+      "id": "partial-resume",
+      "steps": [["A", 10000, 10000], "drop-memory", "restart", ["B", null, null], ["A", null, null]],
+      "unique": 27612
+    }
+  ],
+  "randomCenters": {
+    "seed": 107,
+    "radius": 1,
+    "sampleBlocks": 64,
+    "batchSize": 10000,
+    "tenDraws": 100000,
+    "continuousStopAt": 25317,
+    "optionalFirstHitAt": 321,
+    "zeroHitCount": 1000000,
+    "maxOpenCells": 27,
+    "maxProgressBytes": 1024,
+    "note": "取 64 个独立基准块打乱顺序，其中一个块位于银河边缘。字节数只衡量示例的连续整块前缀和格内计数，不代表数据库文件大小。"
+  },
+  "storage": {
+    "units": "MiB",
+    "notes": "只在内存核对归属与估算大小。全局收藏是独立副本，不依赖原项目。",
+    "files": [
+      {"name": "privateA", "size": 10, "owner": "A"},
+      {"name": "privateB", "size": 20, "owner": "B"},
+      {"name": "library", "size": 1, "owner": "global"}
+    ],
+    "sequence": [
+      {"deleteProject": "A", "removed": 10, "remaining": ["privateB", "library"]},
+      {"deleteProject": "B", "removed": 20, "remaining": ["library"]}
+    ]
+  }
+}

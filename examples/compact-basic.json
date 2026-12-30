@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 3,
+  "name": "细腿单喷",
+  "galaxy": 0,
+  "shipType": "sentinel",
+  "design": {
+    "pose": "flight",
+    "previewParts": [
+      "_PIT_A",
+      "_TOPFLAP_NULL",
+      "_WINGS_V",
+      "_WINGSO_NULL",
+      "_WINGSU_NULL",
+      "_SKIRT_B",
+      "_SKIRTWINGS_NULL",
+      "_ENGINE_NULL2"
+    ],
+    "colours": {}
+  },
+  "filter": {
+    "must": [
+      "landing.basic",
+      "jets.1"
+    ],
+    "absentGroups": [
+      "wing.upperSurface",
+      "wing.lowerSurface",
+      "wing.skirt",
+      "body.spine",
+      "body.topFlap"
+    ],
+    "exclude": [],
+    "prefer": [],
+    "matchMode": "constraints"
+  },
+  "search": {
+    "mode": "single",
+    "batchSize": 10000,
+    "scope": {
+      "kind": "randomCenter",
+      "radius": 1
+    },
+    "stopOnMatch": false
+  }
+}

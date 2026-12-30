@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 3,
+  "name": "坦克腿三喷",
+  "galaxy": 0,
+  "shipType": "sentinel",
+  "design": {
+    "pose": "flight",
+    "previewParts": [
+      "_PIT_B",
+      "_LIGHTS_G1",
+      "_TOPFLAP_NULL",
+      "_WINGS_V",
+      "_WINGSO_NULL",
+      "_WINGSU_LEGS",
+      "_SKIRT_B",
+      "_SKIRTWINGS_NULL",
+      "_ENGINE_NULL2"
+    ],
+    "colours": {}
+  },
+  "filter": {
+    "must": [
+      "landing.tank",
+      "jets.3"
+    ],
+    "absentGroups": [
+      "wing.upperSurface",
+      "wing.lowerSurface",
+      "wing.skirt",
+      "body.spine",
+      "body.topFlap"
+    ],
+    "exclude": [],
+    "prefer": [],
+    "matchMode": "constraints"
+  },
+  "search": {
+    "mode": "continuous",
+    "batchSize": 10000,
+    "scope": {
+      "kind": "randomCenter",
+      "radius": 1
+    },
+    "stopOnMatch": false
+  }
+}

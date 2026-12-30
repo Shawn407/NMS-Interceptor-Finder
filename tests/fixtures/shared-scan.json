@@ -1,0 +1,24 @@
+{
+  "fixtureVersion": 2,
+  "source": "euclid.json",
+  "notes": "仅同一调度窗口共享读取。每个测试场景重新开始，已关窗口不保留任何地址缓存。计数是测试断言，不是数据库明细。",
+  "order": ["L1", "L2", "L3", "L4", "C1", "C2", "C3", "C4"],
+  "scenarios": [
+    {
+      "id": "same-window",
+      "windows": [["long-flip", "compact-basic", "compact-tank"]],
+      "expected": {"baseReads": 8, "checks": 24, "matchCounts": [4, 2, 1]}
+    },
+    {
+      "id": "late-join",
+      "windows": [["long-flip"], ["compact-basic"]],
+      "expected": {"baseReads": 16, "checks": 16, "matchCounts": [4, 2]}
+    },
+    {
+      "id": "stop-only-one",
+      "windows": [["long-flip", "compact-basic"]],
+      "firstHitStop": ["long-flip"],
+      "expected": {"baseReads": 8, "checks": 9, "matchCounts": [1, 2]}
+    }
+  ]
+}

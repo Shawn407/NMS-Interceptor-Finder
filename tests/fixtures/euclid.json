@@ -1,0 +1,270 @@
+{
+  "fixtureVersion": 1,
+  "galaxy": 0,
+  "source": {
+    "mode": "offline_regenerated",
+    "engine": "NMS Shipwright",
+    "engineVersion": "1.9.1",
+    "gameBuild": {
+      "exe": [
+        89581640,
+        1796725434
+      ],
+      "paks": 97
+    },
+    "verifiedInGame": false,
+    "notes": "星系与不谐天体来自本地生成器，喷口数来自飞行姿态网格。精选样本不用于估计天然命中率。"
+  },
+  "samples": [
+    {
+      "id": "L1",
+      "galaxy": 0,
+      "portal": "2221997E2D2B",
+      "systemAddress": "0x22100997E2D2B",
+      "planetIndex": 2,
+      "biome": "Frozen",
+      "dissonant": true,
+      "dissonantPlanets": [
+        2
+      ],
+      "seed": "0x07004906320B289D",
+      "parts": [
+        "_PIT_C",
+        "_LIGHTS_F",
+        "_TOPFLAP_NULL",
+        "_WINGS_V",
+        "_WINGSO_OFLIP",
+        "_VAR_1",
+        "_EXTRAWINGS_TOPS4Q",
+        "_TYPE_BLACK1Q",
+        "_WINGSU_CBOT",
+        "_JETBOT_A",
+        "_SKIRT_A",
+        "_SIDEENGINES_A2",
+        "_UNDERWING_NULL",
+        "_ASIDES_AE",
+        "_AFRONT_SNOUT1",
+        "_AALTSKIRT_NULL",
+        "_AENDWINGS_ANT",
+        "_ENGINEFLAME_1",
+        "_ASKIRTING_A1S12"
+      ],
+      "overlay": "3",
+      "jetCount": 11
+    },
+    {
+      "id": "L2",
+      "galaxy": 0,
+      "portal": "206B9A7DFD2A",
+      "systemAddress": "0x6B009A7DFD2A",
+      "planetIndex": 2,
+      "biome": "Scorched",
+      "dissonant": true,
+      "dissonantPlanets": [
+        2
+      ],
+      "seed": "0x07DFA4080AF55622",
+      "parts": [
+        "_PIT_A",
+        "_TOPFLAP_A",
+        "_WINGS_V",
+        "_WINGSO_OFLIP",
+        "_VAR_1",
+        "_EXTRAWINGS_TOPS4Q",
+        "_TYPE_BLACK1Q",
+        "_WINGSU_CBOT",
+        "_JETBOT_A",
+        "_SKIRT_A",
+        "_SIDEENGINES_A2",
+        "_UNDERWING_NULL",
+        "_ASIDES_AE",
+        "_AFRONT_SNOUT2",
+        "_GRILL_SNOUT22",
+        "_TEETH_A",
+        "_AALTSKIRT_A",
+        "_VAR_A7",
+        "_AENDWINGS_NULL",
+        "_ENGINEFLAME_1",
+        "_ASKIRTING_A1S3"
+      ],
+      "overlay": "1",
+      "jetCount": 11
+    },
+    {
+      "id": "L3",
+      "galaxy": 0,
+      "portal": "60A7997DFD2A",
+      "systemAddress": "0xA700997DFD2A",
+      "planetIndex": 6,
+      "biome": "Lava",
+      "dissonant": true,
+      "dissonantPlanets": [
+        6
+      ],
+      "seed": "0xF80C9BA5D91AB3E3",
+      "parts": [
+        "_PIT_C",
+        "_LIGHTS_C",
+        "_TOPFLAP_A",
+        "_WINGS_V",
+        "_WINGSO_OFLIP",
+        "_VAR_1",
+        "_EXTRAWINGS_TOPS4Q",
+        "_TYPE_BLACK1Q",
+        "_WINGSU_LEGS",
+        "_SKIRT_A",
+        "_SIDEENGINES_A2",
+        "_UNDERWING_A",
+        "_ASIDES_A2",
+        "_AFRONT_SNOUT1",
+        "_AALTSKIRT_A",
+        "_VAR_A8",
+        "_AENDWINGS_ANT",
+        "_ENGINEFLAME_1",
+        "_ASKIRTING_A1S10"
+      ],
+      "overlay": "2",
+      "jetCount": 11
+    },
+    {
+      "id": "L4",
+      "galaxy": 0,
+      "portal": "4218997E3D2B",
+      "systemAddress": "0x21800997E3D2B",
+      "planetIndex": 4,
+      "biome": "Radioactive",
+      "dissonant": true,
+      "dissonantPlanets": [
+        4
+      ],
+      "seed": "0xCE2FF7AF6116E431",
+      "parts": [
+        "_PIT_C",
+        "_LIGHTS_C",
+        "_TOPFLAP_NULL",
+        "_WINGS_V",
+        "_WINGSO_OFLIP",
+        "_VAR_1",
+        "_EXTRAWINGS_TOPS4Q",
+        "_TYPE_WHITE1Q",
+        "_WINGSU_LEGS",
+        "_SKIRT_A",
+        "_SIDEENGINES_A2",
+        "_UNDERWING_NULL",
+        "_ASIDES_AE",
+        "_AFRONT_SNOUT2",
+        "_GRILL_SNOUT11",
+        "_AALTSKIRT_A",
+        "_VAR_A8",
+        "_AENDWINGS_NULL",
+        "_ENGINEFLAME_1",
+        "_ASKIRTING_A1S3"
+      ],
+      "overlay": "4",
+      "jetCount": 11
+    },
+    {
+      "id": "C1",
+      "galaxy": 0,
+      "portal": "216D777E0A2A",
+      "systemAddress": "0x16D00777E0A2A",
+      "planetIndex": 2,
+      "biome": "Swamp",
+      "dissonant": true,
+      "dissonantPlanets": [
+        2
+      ],
+      "seed": "0x996CCFDA44797E57",
+      "parts": [
+        "_PIT_A",
+        "_TOPFLAP_NULL",
+        "_WINGS_V",
+        "_WINGSO_NULL",
+        "_WINGSU_NULL",
+        "_SKIRT_B",
+        "_SKIRTWINGS_NULL",
+        "_ENGINE_NULL2"
+      ],
+      "overlay": "1",
+      "jetCount": 1
+    },
+    {
+      "id": "C2",
+      "galaxy": 0,
+      "portal": "1068977E1D2B",
+      "systemAddress": "0x6800977E1D2B",
+      "planetIndex": 1,
+      "biome": "Toxic",
+      "dissonant": true,
+      "dissonantPlanets": [
+        1
+      ],
+      "seed": "0x6FB59272504FA73E",
+      "parts": [
+        "_PIT_B",
+        "_LIGHTS_G1",
+        "_TOPFLAP_NULL",
+        "_WINGS_V",
+        "_WINGSO_NULL",
+        "_WINGSU_LEGS",
+        "_SKIRT_B",
+        "_SKIRTWINGS_NULL",
+        "_ENGINE_NULL2"
+      ],
+      "overlay": "3",
+      "jetCount": 3
+    },
+    {
+      "id": "C3",
+      "galaxy": 0,
+      "portal": "2177987D96CC",
+      "systemAddress": "0x17700987D96CC",
+      "planetIndex": 2,
+      "biome": "Frozen",
+      "dissonant": true,
+      "dissonantPlanets": [
+        2
+      ],
+      "seed": "0x67EA67D339B8C7F5",
+      "parts": [
+        "_PIT_B",
+        "_LIGHTS_A1",
+        "_TOPFLAP_NULL",
+        "_WINGS_H",
+        "_WINGS1_NULL",
+        "_SKIRT_B",
+        "_SKIRTWINGS_NULL",
+        "_ENGINE_NULL2"
+      ],
+      "overlay": "4",
+      "jetCount": 1
+    },
+    {
+      "id": "C4",
+      "galaxy": 0,
+      "portal": "601B987E1D2A",
+      "systemAddress": "0x1B00987E1D2A",
+      "planetIndex": 6,
+      "biome": "Scorched",
+      "dissonant": true,
+      "dissonantPlanets": [
+        6
+      ],
+      "seed": "0x130C1E313BD2A7A2",
+      "parts": [
+        "_PIT_B",
+        "_LIGHTS_B1",
+        "_TOPFLAP_NULL",
+        "_WINGS_V",
+        "_WINGSO_NULL",
+        "_WINGSU_LEGS",
+        "_SKIRT_B",
+        "_SKIRTWINGS_NULL",
+        "_ENGINE_A",
+        "_BODYA_NULL"
+      ],
+      "overlay": "3",
+      "jetCount": 3
+    }
+  ]
+}

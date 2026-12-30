@@ -1,0 +1,96 @@
+/* Subdued enamel trim. Card shape, order and labels remain legible without motion. */
+.resultGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,324px),1fr));align-items:start;gap:14px}
+:where(.shipCard,#shipArchive){
+  --metal:#b4bbc9;--edge:#535966;--sky:#363a44;
+  --field:radial-gradient(ellipse at 52% 49%,var(--sky),#191c22 76%,#14161b);
+}
+[data-tier=purple]{--metal:#d1b8f2;--edge:#6a547d;--sky:#443a53}
+[data-tier=gold]{--metal:#ebc182;--edge:#816237;--sky:#483e34}
+[data-tier=rainbow]{--metal:#b4e1d1;--edge:#62897c;--sky:#324b50}
+.panel.shipCard{
+  isolation:isolate;position:relative;padding:13px 14px 14px;margin:0;
+  background:#151820;border:1px solid var(--edge);border-radius:8px;cursor:pointer;min-width:0;
+}
+.shipCard:hover{box-shadow:0 5px 14px #0003;border-color:var(--metal)}
+.shipCard:after,#shipArchive:before{
+  content:"";pointer-events:none;position:absolute;inset:0 7px auto;height:2px;
+  background:linear-gradient(105deg,transparent 12%,var(--metal),transparent 88%);background-size:170% 100%;opacity:.66;
+}
+.shipCard[data-tier=rainbow]:after,#shipArchive[data-tier=rainbow]:before{
+  background:linear-gradient(92deg,#b397d8,#9ac7ef,#9dd8c4,#f1c37e,#df9fbd,#b397d8,#9ac7ef);
+  background-size:190% 100%;opacity:.95;
+}
+.shipCard:is(.newHit,:hover):after{animation:edgeDrift 4s ease-in-out infinite alternate}
+@keyframes edgeDrift{0%{background-position:0 0;opacity:.56}100%{background-position:100% 0;opacity:1}}
+.shipCard .cardTop,#shipArchive .cardTop{margin:0;gap:6px;font-size:12px}
+.cardTop b{color:var(--metal);font-size:14px;letter-spacing:.04em}
+.cardTop span,.cardInfo{font-variant-numeric:tabular-nums;color:#c6cbd6}
+.shipCard button,#shipArchive button{margin:0;font-size:13px;padding:5px 12px;min-height:32px;border-radius:6px}
+.shipCard .openCard,.archiveStage{
+  position:relative;isolation:isolate;overflow:hidden;background:var(--field);
+  display:flex;justify-content:center;align-items:center;min-width:0;color:#a5adba
+}
+.shipCard button.openCard{border:0;background:var(--field);width:100%;height:165px;border-radius:5px;margin:10px 0;padding:0}
+.openCard:before,.archiveStage:before{
+  content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;
+  background-image:linear-gradient(#d6e4f607 1px,transparent 1px),linear-gradient(90deg,#d6e4f607 1px,transparent 1px);
+  background-size:32px 32px;background-position:center
+}
+.openCard img{width:100%;height:100%;object-fit:contain;pointer-events:none;filter:drop-shadow(0 9px 6px #0004)}
+.openCard:after{content:'查看档案  ↗';position:absolute;right:8px;bottom:6px;color:#d0d6df;font-size:11px}
+.openCard:hover:after{color:var(--metal)}
+.cardCamera{position:fixed;inset:0 auto auto -720px;width:350px;height:165px;visibility:hidden;pointer-events:none}
+.cardInfo,.hitActions,.archiveBar,.archiveRoute,.archivePrefs,.archiveActions,.archiveTools{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.cardInfo{margin:0 0 6px;justify-content:space-between}
+.cardInfo small{font-size:12px}
+.shipCard button.copyCode,#shipArchive button.copyCode{
+  display:block;font:13px Consolas,"Microsoft YaHei",monospace;color:#e3e8ef;letter-spacing:.055em;
+  border-color:#393e49;background:#101318;margin:3px 0;
+}
+.shipCard button.copyCode{width:100%}
+.shipCard button.copyCode:hover,#shipArchive button.copyCode:hover{border-color:var(--metal)}
+.shipCard .signs{grid-template-columns:repeat(12,minmax(0,1fr));gap:1px}
+.evidence{font-size:12px;color:var(--muted);margin:8px 0;overflow-wrap:anywhere}
+.evidence small{display:block;margin-top:6px;line-height:1.6}
+.evidence summary{cursor:pointer}
+.hitActions{border-top:1px solid var(--line);padding-top:10px}
+.shipCard .hitActions button{flex:1 1 auto;font-size:12px;padding:5px 7px}
+.saveHit{background:#312621;border-color:#76523d;color:#f5b98c}
+#shipArchive{width:min(990px,95vw);max-height:94vh;overflow:auto;overscroll-behavior:contain;padding:0;
+  background:#151820;border:1px solid var(--edge);border-radius:8px}
+.archiveBar{padding:12px 18px;border-bottom:1px solid var(--line);gap:20px}
+.archiveBar h2{font-size:17px;margin:0}
+.archiveBar .cardTop{flex:1}
+.archiveStage{height:clamp(250px,40vh,500px);background:var(--field)}
+.archiveStage canvas{width:100%;height:100%;touch-action:none}
+.archiveTools{position:absolute;inset:auto 14px 12px auto}
+.archiveTools button{background:#141720d9}
+.archiveNote{position:relative;pointer-events:none;max-width:90%;text-align:center}
+.archiveDetail{padding:14px 18px;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:20px;border-top:1px solid var(--line)}
+.archiveDetail strong{font-size:14px}
+.archiveRoute{justify-content:space-between}
+.archiveParts{min-width:0;border-left:1px solid var(--line);padding-left:18px}
+.archiveParts p{font-size:13px;margin:7px 0;color:#bec5d2;line-height:1.65;overflow-wrap:anywhere}
+.archivePrefs{color:var(--muted);font-size:12px}
+.archivePrefs span{max-width:100%;overflow-wrap:anywhere}
+.archivePrefs .met{color:#8edabb}
+.archivePrefs .unmet{color:#efa593}
+.archiveActions{position:sticky;bottom:0;background:#16191f;border-top:1px solid var(--line);justify-content:flex-end;padding:12px 18px}
+.archiveFeedback{margin-right:auto;color:#edb177;font-size:12px}
+#luckyState,#luckyState:empty{display:block;flex:none;height:37px;line-height:16px;overflow:auto;overflow-wrap:anywhere}
+#shipArchive[data-tier=scanning]{width:min(440px,90vw)}
+.luckyScan{padding:36px 24px;text-align:center}
+.luckyScan h2{font-size:19px;margin:20px 0 7px}
+.luckyScan p{color:#c6cbd4;font-size:14px;line-height:1.7;margin:0 0 20px}
+.scanRing{width:66px;height:66px;margin:auto;border:2px solid #443225;border-top-color:#e07b39;border-radius:50%;animation:luckyRotation 1.6s linear infinite}
+.scanRing:before{display:block;content:"";margin:12px;border:1px dashed #cb955e;aspect-ratio:1;border-radius:50%}
+@keyframes luckyRotation{to{transform:rotate(360deg)}}
+#hits .hit.reveal,.archiveStage.reveal{animation:goldSweep .72s cubic-bezier(.19,.7,.29,1) both}
+.fast #hits .hit.reveal,.fast .archiveStage.reveal,.fast .shipCard:after,.fast .scanRing{animation:none}
+@media(prefers-reduced-motion:reduce){
+  #hits .hit.reveal,.archiveStage.reveal,.shipCard:is(.newHit,:hover):after,.scanRing{animation:none}
+}
+@media(max-width:800px){
+  .archiveDetail{grid-template-columns:1fr}
+  .archiveParts{border-top:1px solid var(--line);border-left:none;padding:12px 0 0}
+}

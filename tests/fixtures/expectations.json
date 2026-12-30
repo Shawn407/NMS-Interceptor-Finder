@@ -1,0 +1,253 @@
+{
+  "fixtureVersion": 2,
+  "source": "euclid.json",
+  "instructions": "逐例载入预设与固定样本的独立副本。变化仅作用于当前副本。旧样本重复计算仅供测试，运行时不会记录落选地址。",
+  "presetCases": [
+    {
+      "caseId": "long-11",
+      "design": "long-flip",
+      "expectedMatches": [
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ],
+      "preferenceScores": {
+        "L1": 0.5,
+        "L2": 0.2,
+        "L3": 0,
+        "L4": 0
+      }
+    },
+    {
+      "caseId": "basic-both-branches",
+      "design": "compact-basic",
+      "expectedMatches": [
+        "C1",
+        "C3"
+      ]
+    },
+    {
+      "caseId": "tank-without-spine",
+      "design": "compact-tank",
+      "expectedMatches": [
+        "C2"
+      ],
+      "hiddenFromSimilar": [
+        "C4"
+      ]
+    },
+    {
+      "caseId": "allow-spine",
+      "design": "compact-tank",
+      "change": {
+        "removeAbsentGroups": [
+          "body.spine"
+        ]
+      },
+      "expectedMatches": [
+        "C2",
+        "C4"
+      ]
+    },
+    {
+      "caseId": "forbid-tank-but-allow-other-wings",
+      "design": "long-flip",
+      "change": {
+        "addExclude": [
+          "landing.tank"
+        ]
+      },
+      "expectedMatches": [
+        "L1",
+        "L2"
+      ]
+    },
+    {
+      "caseId": "require-tank-no-upper-blades",
+      "design": "compact-tank",
+      "change": {
+        "removeAbsentGroups": [
+          "body.spine"
+        ],
+        "addExclude": [
+          "wing.longFlipWithFin"
+        ]
+      },
+      "expectedMatches": [
+        "C2",
+        "C4"
+      ]
+    },
+    {
+      "caseId": "not-a-blank-slot",
+      "design": "compact-tank",
+      "change": {
+        "addAbsentGroups": [
+          "slot.lowerV"
+        ]
+      },
+      "expectedState": "invalid_design",
+      "jobsCreated": 0
+    },
+    {
+      "caseId": "forbid-required",
+      "design": "compact-tank",
+      "change": {
+        "addExclude": [
+          "landing.tank"
+        ]
+      },
+      "expectedState": "invalid_design",
+      "jobsCreated": 0
+    },
+    {
+      "caseId": "unknown-spine",
+      "design": "compact-tank",
+      "change": {
+        "dropPartsFromSample": {
+          "C2": [
+            "_ENGINE_NULL2"
+          ]
+        }
+      },
+      "expectedMatches": [],
+      "expectedPending": [
+        "C2"
+      ]
+    },
+    {
+      "caseId": "missing-wing-proof",
+      "design": "compact-basic",
+      "change": {
+        "dropPartsFromSample": {
+          "C3": [
+            "_WINGS1_NULL"
+          ]
+        }
+      },
+      "expectedMatches": [
+        "C1"
+      ],
+      "expectedPending": [
+        "C3"
+      ]
+    },
+    {
+      "caseId": "unknown-excluded-tank",
+      "design": "long-flip",
+      "change": {
+        "addExclude": ["landing.tank"],
+        "dropPartsFromSample": {"L3": ["_WINGSU_LEGS"]}
+      },
+      "expectedMatches": ["L1", "L2"],
+      "expectedPending": ["L3"]
+    },
+    {
+      "caseId": "unknown-top-flap",
+      "design": "compact-tank",
+      "change": {
+        "dropPartsFromSample": {"C2": ["_TOPFLAP_NULL"]}
+      },
+      "expectedMatches": [],
+      "expectedPending": ["C2"]
+    },
+    {
+      "caseId": "unknown-basic-landing",
+      "design": "compact-basic",
+      "change": {
+        "dropPartsFromSample": {"C1": ["_WINGSU_NULL"]}
+      },
+      "expectedMatches": ["C3"],
+      "expectedPending": ["C1"]
+    },
+    {
+      "caseId": "unknown-heavy-skirt",
+      "design": "workshop-heavy",
+      "change": {
+        "dropPartsFromSample": {"L1": ["_SKIRT_A"]}
+      },
+      "expectedMatches": ["L2", "L3", "L4"],
+      "expectedPending": ["L1"]
+    },
+    {
+      "caseId": "workshop-default",
+      "design": "workshop-heavy",
+      "expectedMatches": [
+        "L1",
+        "L2",
+        "L3",
+        "L4"
+      ],
+      "preferenceScores": {
+        "L1": 0,
+        "L2": 0,
+        "L3": 1,
+        "L4": 1
+      }
+    },
+    {
+      "caseId": "lock-visible-hull",
+      "design": "workshop-heavy",
+      "change": {
+        "addMust": [
+          "SENTINELPROC.OVERLAY=3"
+        ]
+      },
+      "expectedMatches": [
+        "L1"
+      ]
+    },
+    {
+      "caseId": "unknown-overlay",
+      "design": "workshop-heavy",
+      "change": {
+        "addMust": [
+          "SENTINELPROC.OVERLAY=3"
+        ],
+        "dropOverlayFromSamples": [
+          "L1"
+        ]
+      },
+      "expectedMatches": [],
+      "expectedPending": [
+        "L1"
+      ]
+    },
+    {
+      "caseId": "no-upper-vs-flip",
+      "design": "workshop-heavy",
+      "change": {
+        "addAbsentGroups": [
+          "wing.upperSurface"
+        ]
+      },
+      "expectedState": "invalid_design",
+      "jobsCreated": 0
+    }
+  ],
+  "addressCases": [
+    {
+      "caseId": "wrong-planet",
+      "sampleId": "L1",
+      "portal": "1221997E2D2B",
+      "sameSystem": true,
+      "planetValidForSearch": false
+    },
+    {
+      "caseId": "sixth-planet",
+      "sampleId": "L3",
+      "portal": "60A7997DFD2A",
+      "sameSystem": true,
+      "planetValidForSearch": true
+    }
+  ],
+  "probabilityCase": {
+    "total": 94019,
+    "hits": 4,
+    "batchSize": 10000,
+    "expectedOneBatchPercent": 34.7,
+    "expectedThreeBatchesPercent": 72.1,
+    "expectedBatchesFor95": 8
+  }
+}

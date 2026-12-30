@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 3,
+  "name": "长翼满喷 · 重装",
+  "galaxy": 0,
+  "shipType": "sentinel",
+  "design": {
+    "pose": "flight",
+    "previewParts": [
+      "_PIT_C",
+      "_LIGHTS_H",
+      "_TOPFLAP_NULL",
+      "_WINGS_V",
+      "_WINGSO_OFLIP",
+      "_VAR_1",
+      "_EXTRAWINGS_TOPS4Q",
+      "_TYPE_BLACK1Q",
+      "_WINGSU_LEGS",
+      "_SKIRT_A",
+      "_SIDEENGINES_A2",
+      "_UNDERWING_A",
+      "_ASIDES_A2",
+      "_AFRONT_SNOUT1",
+      "_AALTSKIRT_A",
+      "_VAR_A8",
+      "_AENDWINGS_ANT",
+      "_ENGINEFLAME_1",
+      "_ASKIRTING_A1S10"
+    ],
+    "colours": {
+      "SENTINELPROC.OVERLAY": "3"
+    }
+  },
+  "filter": {
+    "must": [
+      "wing.longFlipWithFin",
+      "skirt.heavy",
+      "jets.11"
+    ],
+    "absentGroups": [],
+    "exclude": [],
+    "prefer": [
+      {
+        "id": "landing.tank",
+        "weight": 1
+      }
+    ],
+    "matchMode": "constraints"
+  },
+  "search": {
+    "mode": "single",
+    "batchSize": 10000,
+    "scope": {
+      "kind": "randomCenter",
+      "radius": 1
+    },
+    "stopOnMatch": false
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 3,
+  "name": "黑翼猎手",
+  "galaxy": 0,
+  "shipType": "sentinel",
+  "design": {
+    "pose": "flight",
+    "previewParts": [
+      "_PIT_C",
+      "_LIGHTS_F",
+      "_TOPFLAP_NULL",
+      "_WINGS_V",
+      "_WINGSO_OFLIP",
+      "_VAR_1",
+      "_EXTRAWINGS_TOPS4Q",
+      "_TYPE_BLACK1Q",
+      "_WINGSU_CBOT",
+      "_JETBOT_A",
+      "_SKIRT_A",
+      "_SIDEENGINES_A2",
+      "_UNDERWING_NULL",
+      "_ASIDES_AE",
+      "_AFRONT_SNOUT1",
+      "_AALTSKIRT_NULL",
+      "_AENDWINGS_ANT",
+      "_ENGINEFLAME_1",
+      "_ASKIRTING_A1S12"
+    ],
+    "colours": {}
+  },
+  "filter": {
+    "must": [
+      "wing.longFlipWithFin",
+      "jets.11"
+    ],
+    "absentGroups": [],
+    "exclude": [],
+    "prefer": [
+      {
+        "id": "hull.black",
+        "weight": 5
+      },
+      {
+        "id": "eye.single",
+        "weight": 3
+      },
+      {
+        "id": "jaw.twinFang",
+        "weight": 2
+      }
+    ],
+    "matchMode": "constraints"
+  },
+  "search": {
+    "mode": "ten",
+    "batchSize": 10000,
+    "scope": {
+      "kind": "randomCenter",
+      "radius": 1
+    },
+    "stopOnMatch": false
+  }
+}
