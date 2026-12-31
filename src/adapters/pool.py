@@ -11,7 +11,7 @@ import os
 from threading import Condition, Event, Lock
 
 from .private import Private, BUILD
-from .region import check_proof, classify, PURPLE_SIZE, PURPLE_START
+from .region import check_proof, classify, galaxy_index, PURPLE_SIZE, PURPLE_START
 from .source import Source
 if __package__.startswith('src.'):
     from ..search.verify import scan_targets
@@ -71,8 +71,8 @@ class _Fleet:
         for w in [self.map,*self.workers]:
             w.close()
 
-    def region(self,key,cancelled):
-        region=key[:3]
+    def region(self,key,cancelled,galaxy=0):
+        region=(galaxy,*key[:3])
         def cached():
             with self.count_lock:
                 if self.closed or cancelled.is_set():
@@ -87,7 +87,7 @@ class _Fleet:
             count=cached()
             if count is not None:
                 return count
-            data=self.map.request('map',key=key)
+            data=self.map.request('map',key=key,galaxy=galaxy) if galaxy else self.map.request('map',key=key)
             normal,extra=data['normalCount'],data.get('purpleCount',0)
             if (type(normal) is not int or not 0<=normal<=PURPLE_START or type(extra) is not int
                     or extra not in (0,PURPLE_SIZE) or (extra and not normal)):
@@ -161,6 +161,10 @@ class Pool:
     def source(self,owner,model):
         return Source(self.client(owner),BUILD,BUILD,True,model)
 
+    def locator_source(self,model,galaxy):
+        # An immutable scope per lookup keeps preview, search and grid requests independent.
+        return Source(_Client(self,'locator',galaxy=galaxy_index(galaxy)),BUILD,BUILD,True,model)
+
     def cancel(self,client,*,retire=True):
         with self.lock:
             client.epoch.set()
@@ -203,6 +207,8 @@ class Pool:
         finally:
             with self.lock:
                 self.active[client]-=1
+                if not self.active[client]:
+                    del self.active[client]
                 close=self.retiring and not any(self.active.values()) and self.fleet is fleet
                 if close:
                     self.fleet=None
@@ -224,7 +230,10 @@ class _Client:
     encounter_check=True
     staged=True
 
-    def __init__(self,pool,owner):
+    def __init__(self,pool,owner,*,galaxy=None):
+        self.galaxy=galaxy
+        if galaxy:
+            self.environment=f'Galaxy-{galaxy+1}-normal'
         self.pool=pool
         self.owner=owner
         # On a multi-core PC with little free RAM, borrow the existing
@@ -265,9 +274,10 @@ class _Client:
     def _query(self,key,confirm):
         with self.pool.session(self) as (fleet,epoch):
             high=key[3]>PURPLE_START
-            if high and self.owner!='lookup':
+            if high and self.owner not in ('lookup','locator'):
                 raise ValueError('紫色星系仅支持指定门码核验与增压定位')
-            count,extra=fleet.region(key,epoch)
+            scope={} if self.galaxy is None else dict(galaxy=self.galaxy)
+            count,extra=fleet.region(key,epoch,self.galaxy or 0)
             if not count or (not high and key[3]>=count):
                 return dict(address=key,build=BUILD,normalCount=count,valid=False,inhabited=False,
                             reason=classify(key[3],count,0,0,extra),seed=None,hasInterceptor=False,planets=[])
@@ -276,13 +286,13 @@ class _Client:
                 if high:
                     if extra!=PURPLE_SIZE:
                         raise ValueError('缺少紫色星系表，无法核验此门码')
-                    row=w.request(op,key=key,normalCount=count,purpleCount=extra)
+                    row=w.request(op,key=key,normalCount=count,purpleCount=extra,**scope)
                 else:
-                    row=w.request(op,key=key,normalCount=count)
+                    row=w.request(op,key=key,normalCount=count,**scope)
                 row['address']=tuple(row['address'])
                 if row['address']!=key or row['build']!=BUILD or row['normalCount']!=count:
                     raise ValueError('生成地址、版本或星区不符')
-                check_proof(key,row)
+                check_proof(key,row,galaxy=self.galaxy)
                 if not confirm and row['hasInterceptor']:
                     if epoch.is_set():
                         raise InterruptedError
@@ -290,7 +300,7 @@ class _Client:
                     if not targets:
                         row.update(hasInterceptor=False,seed=None,excluded=excluded)
                     else:
-                        data=w.request('resolve',key=key)
+                        data=w.request('resolve',key=key,**scope)
                         if set(data)!={'parts','selections','colours','deepCatalogue'} or not all(data.values()):
                             raise ValueError('部件或涂装解析不完整')
                         row.update(data)
@@ -312,8 +322,10 @@ class _Client:
             with fleet.lease(True,False,epoch) as worker:
                 return worker.request(op,**payload)
 
-    def candidates(self,key,body):
-        data=self._sites('siteGrid',key=key,body=body)
+    def candidates(self,key,body,galaxy=0):
+        data=self._sites('siteGrid',key=key,body=body,galaxy=galaxy_index(galaxy))
+        if galaxy_index(data.get('galaxy'))!=galaxy:
+            raise ValueError('候选网格维度与所选维度不符')
         return data['params'],data['cells']
 
     def predict(self,params,cells):

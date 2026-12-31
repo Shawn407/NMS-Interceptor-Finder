@@ -20,7 +20,7 @@ LAVA = '60A7997DFD2A'
 LUSH = '302FC6BB4403'
 TRUTH = [
     (1, '-42.038', '-152.675', 9, (2, 10)),
-    (3, '-45.551', '-158.995', 10, (2, 1)),
+    (5, '-45.551', '-158.995', 10, (2, 1)),
 ]
 
 
@@ -36,6 +36,11 @@ def observe(page, errors):
 
 
 def layout(page):
+    assert page.evaluate('''()=>{
+        const tabs=[...document.querySelectorAll('#scTabs button')].map(n=>n.getBoundingClientRect())
+        const filters=document.querySelector('.scFilters').getBoundingClientRect()
+        return tabs.every(r=>Math.abs(r.y-tabs[0].y)<1 && r.right<=filters.left+1)
+    }''')
     result = page.evaluate("""()=>{
         const root=document.scrollingElement
         const nodes=[...document.querySelectorAll('header nav button,#scPage button,#scPage .scGrid')]
@@ -155,7 +160,7 @@ def scan(page, family, code, counts):
     assert packet['state']=='done', packet.get('reason')
     assert packet['portal']==code
     assert packet['scanned']==packet['total']==counts[0]
-    assert [packet['counts'][key] for key in ('square','T','L','trio')]==counts[1:]
+    assert [packet['counts'][key] for key in ('square','T','L','Z','I','trio')]==counts[1:]
     elapsed = monotonic() - start
     cpu = [(role,round(t-before.get((role,p),0),3)) for (role,p),t in worker_cpu(family).items()
            if t-before.get((role,p),0) > .03]
@@ -167,7 +172,7 @@ def scan(page, family, code, counts):
     # A borrowed map worker can join the system worker on low-memory hosts.
     assert systems > 0 and len(cpu) >= 2
     tabs = page.locator('#scTabs button')
-    assert tabs.count()==4
+    assert tabs.count()==6
     assert tabs.locator('b').all_text_contents()==[str(n) for n in counts[1:]]
     first = next(i for i, n in enumerate(counts[1:]) if n)
     assert tabs.nth(first).get_attribute('aria-selected')=='true'
@@ -210,6 +215,11 @@ def inspect(page, packet):
     assert '田' in page.inner_text('#scResults')
     tabs.nth(2).click()
     assert page.locator('#scResults .scCard').count()==1
+    tabs.nth(3).click()
+    assert page.locator('#scResults [data-shape=Z]').count()==1
+    assert 'Z 型四联' in page.inner_text('#scResults')
+    tabs.nth(4).click()
+    assert '一字四联' in page.inner_text('#scResults')
     for entry in TRUTH:
         check_card(page,packet,*entry)
     page.select_option('#scSort','rank')
@@ -229,6 +239,7 @@ def inspect(page, packet):
 
 def links(page, data):
     assert not list(data.rglob('*.sqlite'))
+    page.select_option('#scGalaxy','9')
     page.click('#searchTab')
     until(page, "!document.querySelector('.searchBody').inert && !$('lucky').disabled", 40)
     code,_,_ = _lucky(page,'#lucky')
@@ -239,6 +250,7 @@ def links(page, data):
             page.click('#libraryTab')
         page.locator(selector+' .scLink').first.click()
         page.wait_for_selector('#scPage')
+        assert page.input_value('#scGalaxy')=='0'
         assert page.input_value('#scCode')==code and not page.locator('#shipArchive').is_visible()
         page.click('#scClear')
     assert [p.name for p in data.rglob('*.sqlite')]==['library.sqlite']
@@ -263,7 +275,7 @@ def edge(pw, url, errors):
         ready(page,LAVA,'熔岩')
         ticket = launch(page)
         until(page,"$('scStatus').textContent==='扫描完成'",90)
-        assert status(page,ticket)['counts']==dict(square=0,T=2,L=1,trio=44)
+        assert status(page,ticket)['counts']==dict(square=0,T=2,L=1,Z=1,I=0,trio=44)
         assert page.locator('#scResults .scCard').count()==2
         for w,h in ((1280,720),(1366,768),(1600,900),(1920,1080)):
             page.set_viewport_size(dict(width=w,height=h))
@@ -320,9 +332,9 @@ def desktop_check():
                 assert (data/'projects').is_dir() and not list((data/'projects').iterdir())
                 glyph_input(page)
                 ready(page,LAVA,'熔岩')
-                packet = scan(page,family,LAVA,[1747,0,2,1,44])
+                packet = scan(page,family,LAVA,[1747,0,2,1,1,0,44])
                 inspect(page,packet)
-                scan(page,family,LUSH,[1015,0,0,0,8])
+                scan(page,family,LUSH,[1015,0,0,0,0,0,8])
                 links(page,data)
                 edge(pw,page.url,errors)
                 cancellation(page,family)

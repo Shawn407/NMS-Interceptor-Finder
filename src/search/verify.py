@@ -1,4 +1,4 @@
-"""Euclid portal encoding and two-stage verification."""
+"""Portal encoding and two-stage verification."""
 import re
 from typing import NamedTuple
 
@@ -255,7 +255,7 @@ def _verify(source,key,base,rule):
     if targets[code] is not None:
         route.update(biome=targets[code],biomeName=BIOMES[targets[code]],biomes=targets)
     return Verdict('matched',dict(status='离线已核验',portal=code,portals=sorted(targets),planetIndex=int(code[0]),
-                seed=full['seed'],galaxy=0,build=source.build,environment=source.identity[-1],
+                seed=full['seed'],galaxy=getattr(provider,'galaxy',None) or 0,build=source.build,environment=source.identity[-1],
                 jetCount=jets,parts=full['parts'],selections=full['selections'],
                 colours=full['colours'],deepCatalogue=full.get('deepCatalogue') is True,
                 facts=full.get('facts',{}),source=source.identity[0],version=source.identity[2],

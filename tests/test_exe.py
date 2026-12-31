@@ -30,6 +30,7 @@ def wait(probe, timeout, message):
 
 def close_window(pid):
     """Send WM_CLOSE only to the top-level window of this launch."""
+    from src.release import VERSION
     from ctypes import wintypes as wt
 
     callback = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
@@ -46,7 +47,7 @@ def close_window(pid):
         if owner.value == pid:
             title = ctypes.create_unicode_buffer(128)
             user32.GetWindowTextW(hwnd, title, len(title))
-            if title.value == 'Interceptor Finder':
+            if title.value == 'Interceptor Finder v'+VERSION:
                 main.append(hwnd)
         return True
 

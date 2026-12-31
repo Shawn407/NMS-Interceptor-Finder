@@ -1,4 +1,4 @@
-"""Euclid portal eligibility for the pinned installation.
+"""Portal eligibility for the pinned installation.
 
 The transport below runs only in the read-only helper. No map data or game
 code is stored here. Addresses refer to the verified 89581640-1796725434-97
@@ -25,7 +25,19 @@ def address_index(index):
     return 1 <= index <= 767 or PURPLE_START < index <= PURPLE_START + PURPLE_SIZE
 
 
-def classify(index,count,kind,anomaly,purple_count=None):
+def galaxy_index(value):
+    if type(value) is not int or not 0<=value<=255:
+        raise ValueError('请选择 1 至 256 维')
+    return value
+
+
+def _address(key,index):
+    from galaxy import pack
+    # The installed reader packs a Euclid key. Bits 32..39 select the galaxy.
+    return pack(key) | (galaxy_index(index)<<32)
+
+
+def classify(index,count,kind,anomaly,purple_count=None,*,locator=False):
     if (type(kind) is not int or kind not in range(5) or type(anomaly) is not int
             or anomaly not in range(4) or type(count) is not int or not 0<=count<=1000):
         raise ValueError('无法核对星区属性')
@@ -50,7 +62,8 @@ def classify(index,count,kind,anomaly,purple_count=None):
         return f'该区有 {count} 个常规星系，普通传送门编号须在 1 至 {count-1} 之间'
     if kind==4:
         return '紫色星系需要额外解锁'
-    if anomaly:
+    # Only the manual locator may inspect the two confirmed special pairs.
+    if anomaly and not (locator and (index,anomaly) in ((0x79,3),(0x7A,1))):
         return '已跳过黑洞、阿特拉斯等特殊星系'
     return ''
 
@@ -114,7 +127,7 @@ def building_levels(ua,planets,slots,start,arena,abandoned,uncharted):
     return levels
 
 
-def _confirm_planets(key,row,proof):
+def _confirm_planets(address,row,proof):
     import galaxy
     # Single-request worker. Inspect only its transient generation arena,
     # before the next system resets it. Do not re-run or patch the helper.
@@ -123,12 +136,14 @@ def _confirm_planets(key,row,proof):
     planets=native_planets(row['planets'])
     slots=e.mu.mem_read(gen.owner+0x2180,0x58*len(planets))
     arena=e.mu.mem_read(gen.mark,e.heap-gen.mark)
-    levels=building_levels(galaxy.pack(key),planets,slots,gen.mark,arena,
+    levels=building_levels(address,planets,slots,gen.mark,arena,
                            proof['abandoned'],proof['uncharted'])
     return [dict(p,buildingLevel=level) for p,level in zip(planets,levels,strict=True)]
 
 
-def check_proof(key,row):
+def check_proof(key,row,*,galaxy=None):
+    if galaxy is not None and galaxy_index(row.get('galaxy'))!=galaxy:
+        raise ValueError('生成维度与所选维度不符')
     if row.get('valid') is not True:
         if row.get('valid') is not False or not row.get('reason') or row.get('seed') is not None:
             raise ValueError('缺少无效星系判定依据')
@@ -136,7 +151,8 @@ def check_proof(key,row):
     x,y,z,index=key
     if (not all(type(v) is int for v in key) or abs(x)>2047 or abs(y)>127
             or abs(z)>2047 or not address_index(index)
-            or classify(index,row.get('normalCount'),row.get('starType'),row.get('anomaly'),row.get('purpleCount'))):
+            or classify(index,row.get('normalCount'),row.get('starType'),row.get('anomaly'),
+                        row.get('purpleCount'),locator=galaxy is not None)):
         raise ValueError('星系可达性证据不符')
     if (any(type(row.get(k)) is not bool for k in ('abandoned','uncharted','inhabited','hasInterceptor'))
             or row['inhabited']==row['uncharted']
@@ -178,7 +194,7 @@ def _key(q):
     return key
 
 
-def _proof(e,p,count,index,purple_count=None):
+def _proof(e,p,count,index,purple_count=None,*,locator=False):
     kind,anomaly=e.ri(p+0x750),e.ri(p+0x738)
     # Pinned map info embeds Race, StarType and AbandonedSystem at
     # +0xb0 plus 0x69c, 0x6a0 and 0x6a4 respectively.
@@ -188,7 +204,7 @@ def _proof(e,p,count,index,purple_count=None):
             raise ValueError('目标星系的紫星区间与星图不一致')
         flags['purpleCount']=purple_count
     return dict(normalCount=count,starType=kind,anomaly=anomaly,
-                reason=classify(index,count,kind,anomaly,purple_count),**flags)
+                reason=classify(index,count,kind,anomaly,purple_count,locator=locator),**flags)
 
 
 class RegionTable:
@@ -238,9 +254,8 @@ class RegionTable:
         return validate_table(region,count,e.ri(self.info+0x7c),e.ri(self.info+0x78),
                               struct.unpack('<%dQ'%total,raw))
 
-    def inspect(self,key,*,counts_only=False):
-        from galaxy import pack
-        address=pack(key)
+    def inspect(self,key,*,counts_only=False,galaxy=0):
+        address=_address(key,galaxy)
         if not address_index(key[3]):
             raise ValueError('超出候选域')
         if min(key[0],key[2])<-2047 or key[1]<-127:
@@ -250,7 +265,7 @@ class RegionTable:
         e.sizes.clear()
         e.mu.mem_write(p,bytes(0x1000))
         e.call(e.addr['info'],p,address)
-        count,extra=self.count(address&0xffffffff)
+        count,extra=self.count(address&0xffffffffff)
         if counts_only:
             return dict(normalCount=count,purpleCount=extra)
         return _proof(e,p,count,key[3],extra)
@@ -287,20 +302,22 @@ class Stages:
         return dict(parts=w.g.part_ids(seed,'sentinel'),selections=w.choices(seed),
                     deepCatalogue=True,colours=w.coating.pick(seed))
 
-    def scan(self,key,count,purple_count=None):
+    def scan(self,key,count,purple_count=None,*,dimension=None):
         base=dict(build=self.worker.build,address=key,valid=False,inhabited=False,
                   hasInterceptor=False,seed=None,planets=[],normalCount=count)
+        if dimension is not None:
+            base['galaxy']=galaxy_index(dimension)
         if min(key[0],key[2])<-2047 or key[1]<-127:
             return dict(base,reason='该区域超出普通传送门边界')
         if key[3]<=767 and key[3]>=count:
             return dict(base,reason=classify(key[3],count,0,0))
-        import galaxy
+        address=_address(key,dimension if dimension is not None else 0)
         gen=self.warm()
         e,p=gen.e,gen.owner+gen.a['info_off']
         gen._reset()
         e.sizes.clear()
-        e.call(gen.a['info'],p,galaxy.pack(key))
-        proof=_proof(e,p,count,key[3],purple_count)
+        e.call(gen.a['info'],p,address)
+        proof=_proof(e,p,count,key[3],purple_count,locator=dimension is not None)
         base.update(proof)
         if proof['reason']:
             return base
@@ -309,10 +326,10 @@ class Stages:
         base.update(valid=True,inhabited=not proof['uncharted'])
         if proof['uncharted'] or proof['abandoned']:
             return base
-        row=self.worker.generate(key,True)
+        row=gen.system(address,True) if dimension is not None else self.worker.generate(key,True)
         if not row['valid'] or not row['inhabited']:
             raise ValueError('星图与生成属性冲突')
-        row['planets']=_confirm_planets(key,row,proof)
+        row['planets']=_confirm_planets(address,row,proof)
         if not row['hasInterceptor']:
             row['seed']=None
         base.update(row)
@@ -324,12 +341,16 @@ class Stages:
         if op in ('warm','warmMap') and set(q)=={'op'}:
             self.warm() if op=='warm' else self.mapping()
             return dict(build=self.worker.build)
+        dimension=None
+        if 'galaxy' in q:
+            dimension=galaxy_index(q['galaxy'])
+            q={k:v for k,v in q.items() if k!='galaxy'}
         if op in ('map','resolve') and set(q)=={'op','key'}:
             key=_key(q)
             if op=='map':
-                proof=self.mapping().inspect(key,counts_only=True)
+                proof=self.mapping().inspect(key,counts_only=True,galaxy=dimension or 0)
                 return dict(normalCount=proof.get('normalCount',0),purpleCount=proof.get('purpleCount',0))
-            if pending is None or pending[0]!=key:
+            if pending is None or pending[0]!=(key,dimension):
                 raise ValueError('部件请求与当前星系不符')
             return self.resolve(pending[1])
         if op not in ('scan','recheck') or 'key' not in q:
@@ -346,11 +367,11 @@ class Stages:
             raise ValueError('星系上限无效')
         # Recheck starts from an independent system generation, never from
         # pending. It is requested only after ecology and hard prefilters.
-        row=self.scan(key,count,q['purpleCount']) if high else self.scan(key,count)
+        row=self.scan(key,count,q.get('purpleCount'),dimension=dimension)
         if row['hasInterceptor'] and any(p['dissonant'] for p in row['planets']):
             seed=int(row['seed'],16)
             if op=='scan':
-                self.pending=key,seed
+                self.pending=(key,dimension),seed
             else:
                 row.update(self.resolve(seed))
                 w=self.worker
@@ -390,11 +411,13 @@ def main():
             if not sites:
                 path=Path(__file__).resolve().parents[1]/'supercharge'/'locator.py'
                 sites.update(runpy.run_path(str(path)))
-            if q['op']=='siteGrid' and set(q)=={'op','key','body'}:
+            if q['op']=='siteGrid' and set(q)=={'op','key','body','galaxy'}:
                 if type(q['body']) is not int or not 1<=q['body']<=6:
                     raise ValueError('天体编号无效')
-                params=sites['prepare'](_key(q),q['body'],_confirm_planets)
-                return dict(params=params,cells=sites['enumerate_cells'](params))
+                address=_address(_key(q),q['galaxy'])
+                row=stages.warm().system(address,True)
+                params=sites['prepare'](address,q['body'],row,_confirm_planets)
+                return dict(params=params,cells=sites['enumerate_cells'](params),galaxy=q['galaxy'])
             if (q['op']=='siteBatch' and set(q)=={'op','params','cells'} and
                     isinstance(q['cells'],list) and 1<=len(q['cells'])<=32):
                 return dict(points=sites['predict'](q['params'],q['cells']))
@@ -424,7 +447,7 @@ def main():
         if row['valid'] is not True:
             raise ValueError('星图与生成属性冲突')
         if q['op']=='confirm':
-            row['planets']=_confirm_planets(key,row,proof)
+            row['planets']=_confirm_planets(_address(key,0),row,proof)
         return dict(row,**proof)
 
     for line in sys.stdin:

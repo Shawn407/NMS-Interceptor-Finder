@@ -17,6 +17,7 @@ from src.release import VERSION
 from scripts.setup_engine import MODULES
 
 NAME='无人深空拦截机寻找器'
+ARCHIVE=f'NMS-Interceptor-Finder-v{VERSION}.zip'
 PYTHON=('python-3.14.4-embed-amd64.zip',
         'https://www.python.org/ftp/python/3.14.4/python-3.14.4-embed-amd64.zip',
         'cda80a9b1e75c0f1b4f9872ca1b417f0d19bce32facc811aea9180e70fad5fb9')
@@ -102,10 +103,14 @@ def _build(out, cache):
     ico.write_bytes(icon())
     csc=Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     target=out/(NAME+'.exe')
+    version=cache/'Version.cs'
+    version.write_text(f'[assembly: System.Reflection.AssemblyVersion("{VERSION}.0")]\n'
+                       f'[assembly: System.Reflection.AssemblyInformationalVersion("{VERSION}")]\n',
+                       encoding='utf8')
     subprocess.run([str(csc),'/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001',
                     '/win32icon:'+str(ico),'/out:'+str(target),'/r:System.Windows.Forms.dll',
                     '/r:System.Drawing.dll','/r:Microsoft.Web.WebView2.Core.dll',
-                    '/r:Microsoft.Web.WebView2.WinForms.dll',str(ROOT/'scripts/Launcher.cs')],cwd=out,check=True)
+                    '/r:Microsoft.Web.WebView2.WinForms.dll',str(ROOT/'scripts/Launcher.cs'),str(version)],cwd=out,check=True)
     return target
 
 
@@ -113,10 +118,12 @@ if __name__=='__main__':
     base=ROOT/'dist'/(NAME+' '+VERSION)
     i=1
     out=base
-    while out.exists() or Path(str(out)+'.zip').exists():
+    archive=base.with_name(ARCHIVE)
+    while out.exists() or archive.exists():
         i+=1
         out=base.with_name(base.name+'-'+str(i))
+        archive=base.with_name(Path(ARCHIVE).stem+'-'+str(i)+'.zip')
     target=build(out)
-    archive=Path(shutil.make_archive(str(out),'zip',out.parent,out.name))
+    shutil.make_archive(str(archive.with_suffix('')),'zip',out.parent,out.name)
     print(target)
     print(archive,sha256(archive.read_bytes()).hexdigest())

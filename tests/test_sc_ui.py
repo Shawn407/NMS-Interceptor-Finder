@@ -40,9 +40,23 @@ class LocatorUI(TestCase):
         self.assertEqual(page['scProgress'][0], 'progress')
         self.assertEqual(page['scNatural'][1]['type'], 'checkbox')
         self.assertEqual(page['scTabs'][1]['role'], 'tablist')
-        self.assertEqual(controls.shapes, ['square', 'T', 'L', 'trio'])
+        self.assertEqual(controls.shapes, ['square', 'T', 'L', 'Z', 'I', 'trio'])
         for name in ('Keys', 'Slots', 'Status', 'Results', 'Planet', 'Sort'):
             self.assertIn('sc' + name, page)
+
+    def test_dimension_and_survey_controls(self):
+        ui = Path(__file__).resolve().parents[1] / 'src/ui/static'
+        controls = Controls()
+        html = (ui / 'index.html').read_text('utf8')
+        controls.feed(html)
+        self.assertEqual(controls.entries['scGalaxy'][0], 'select')
+        self.assertIn('选择星系维度并输入 12 位门码', html)
+        self.assertIn('已跳过地表海拔、坡度与海洋判定', html)
+        self.assertIn('批量抽卡仅限欧几里得', html)
+        script = (ui / 'supercharge.js').read_text('utf8')
+        self.assertIn('现场无船', script)
+        self.assertIn("mark('empty')", script)
+        self.assertNotIn('扑空', html + script)
 
     def test_scripts_and_styles_in_restricted_local_server(self):
         with TemporaryDirectory() as tmp, serve(lambda _: None, tmp) as server:
@@ -82,6 +96,13 @@ def offline_check():
             p.goto('http://' + server.host)
             p.wait_for_selector('#tree button')
             p.click('#scTab')
+            galaxies = p.locator('#scGalaxy option')
+            assert galaxies.count() == 256
+            values = galaxies.evaluate_all("xs=>xs.map(x=>Number(x.value))")
+            assert values[:6] == [0, 1, 2, 9, 18, 255] and sorted(values) == list(range(256))
+            assert p.input_value('#scGalaxy') == '0'
+            assert galaxies.first.inner_text() == '1 · 欧几里得 (Euclid)'
+            p.select_option('#scGalaxy', '9')
             p.fill('#scCode', ' 60a7 997d fd2a ')
             assert p.input_value('#scCode') == '60A7997DFD2A'
             assert p.locator('#scStart').is_disabled() and p.locator('#scFallback').is_visible()
@@ -92,14 +113,37 @@ def offline_check():
             assert p.input_value('#scCode') == '30A7997DFD2A'
             p.click('#work')
             p.click('#scTab')
+            assert p.input_value('#scGalaxy') == '9'
+            p.locator('#scGalaxy').press_sequentially('256')
+            assert p.input_value('#scGalaxy') == '255'
+            p.press('#scGalaxy', 'Enter')
+            p.locator('#scGalaxy').press_sequentially('115')
+            assert p.input_value('#scGalaxy') == '114'
             p.press('#scCode', 'Enter')
             p.wait_for_timeout(400)
             assert p.input_value('#scCode') == '30A7997DFD2A'
+            # Opening the same code from a search/library card must still
+            # reset the survey to Euclid, even from another dimension.
+            p.evaluate("supercharge.open('30A7997DFD2A')")
+            assert p.input_value('#scGalaxy') == '0'
             assert not set(requests).intersection(('scStart', 'scStatus', 'scCheck'))
-            for w,h in [(907,560),(1280,720),(1366,768),(1024,615)]:
+            p.click('#scL')
+            for key in ('Z', 'I', 'trio'):
+                p.locator('#scTabs [aria-selected=true]').press('ArrowRight')
+                assert p.locator('#scTabs [aria-selected=true]').get_attribute('data-shape') == key
+            for w,h in [(821,560),(907,560),(1280,720),(1366,768),(1024,615)]:
                 p.set_viewport_size(dict(width=w,height=h))
                 assert p.locator('.scConsole').evaluate(
                     "n=>n.clientHeight>=n.scrollHeight-1 && n.clientWidth>=n.scrollWidth-1"),(w,h)
+                assert p.locator('.scBar').evaluate("""n=>{
+                    const tabs=[...n.querySelectorAll('button')]
+                    const filters=n.querySelector('.scFilters')
+                    const last=tabs.at(-1).getBoundingClientRect()
+                    return n.scrollWidth<=n.clientWidth && tabs.length===6 &&
+                        tabs.every(t=>t.offsetTop===tabs[0].offsetTop && t.scrollWidth<=t.clientWidth) &&
+                        last.right<=filters.getBoundingClientRect().left &&
+                        filters.querySelector('select').offsetWidth>120
+                }"""), (w,h)
             assert p.locator('#scModel').is_hidden() and not errors, errors
         finally:
             browser.close()

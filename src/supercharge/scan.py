@@ -6,17 +6,20 @@ from secrets import token_hex
 from threading import Lock
 from time import monotonic
 
-from .geometry import result
+from .geometry import SHAPES, result
 from .locator import candidate_limit
 if __package__.startswith('src.'):
+    from ..adapters.region import galaxy_index
     from ..search.verify import parse, portal
 else:
+    from adapters.region import galaxy_index
     from search.verify import parse, portal
 
 
 @dataclass
 class _Scan:
     portal: str
+    galaxy: int
     ticket: str = field(default_factory=lambda:token_hex(16))
     started: float = field(default_factory=monotonic)
     ended: float = 0
@@ -26,10 +29,10 @@ class _Scan:
     total: int = 0
     scanned: int = 0
     items: list = field(default_factory=list)
-    counts: dict = field(default_factory=lambda:dict(square=0,T=0,L=0,trio=0))
+    counts: dict = field(default_factory=lambda:dict.fromkeys(SHAPES,0))
 
     def snapshot(self):
-        return dict(ticket=self.ticket,portal=self.portal,state=self.state,reason=self.reason,
+        return dict(ticket=self.ticket,portal=self.portal,galaxy=self.galaxy,state=self.state,reason=self.reason,
                     hit=self.hit,total=self.total,scanned=self.scanned,counts=self.counts.copy(),
                     items=self.items.copy(),elapsed=round((self.ended or monotonic())-self.started,3))
 
@@ -61,8 +64,9 @@ class Locator:
     def __call__(self,payload):
         action=payload['action']
         if action in ('scCheck','scStart'):
-            if set(payload)!={'action','portal'} or not isinstance(payload['portal'],str):
-                raise ValueError('请提供 12 位欧几里得门码')
+            if set(payload)-{'galaxy'}!={'action','portal'} or not isinstance(payload['portal'],str):
+                raise ValueError('请提供 12 位门码')
+            galaxy=galaxy_index(payload.get('galaxy',0))
             code=portal(*parse(payload['portal']))
             with self.lock:
                 if self.closed:
@@ -70,10 +74,10 @@ class Locator:
                 if action=='scStart':
                     if self.current and not self.current.ended:
                         raise ValueError('请先停止当前定位')
-                    scan=self.current=_Scan(code)
+                    scan=self.current=_Scan(code,galaxy)
                     self.executor.submit(self.provider.bind(self._run),scan)
                     return scan.snapshot()
-            return self._check(code)
+            return self._check(code,galaxy)
         if action not in ('scCancel','scStatus') or set(payload)!={'action','ticket'}:
             raise ValueError('定位请求无效')
         with self.lock:
@@ -85,17 +89,19 @@ class Locator:
                 self.provider.discard()
             return scan.snapshot()
 
-    def _check(self,code,scan=None):
+    def _check(self,code,galaxy,scan=None):
         with self.check_lock:
             with self.lock:
                 if self.closed or (scan and scan.ended):
                     raise ValueError('已停止定位')
             if self.cached:
                 when,hit=self.cached
-                if code==hit['portal'] and monotonic()-when<20:
+                if code==hit['portal'] and galaxy==hit['galaxy'] and monotonic()-when<20:
                     return hit
             try:
-                hit=self.lookup(code)
+                hit=self.lookup(code,galaxy)
+                if hit['portal']!=code or galaxy_index(hit.get('galaxy'))!=galaxy:
+                    raise ValueError('返回的星球与输入的维度或门码不一致')
             except ValueError:
                 raise
             except (OSError,RuntimeError,TimeoutError):
@@ -108,13 +114,13 @@ class Locator:
             with self.lock:
                 if scan.ended:
                     return
-            hit=self._check(scan.portal,scan)
+            hit=self._check(scan.portal,scan.galaxy,scan)
             with self.lock:
                 if scan.ended:
                     return
                 scan.hit=hit
                 scan.state='preparing'
-            params,cells=self.provider.candidates(*parse(scan.portal))
+            params,cells=self.provider.candidates(*parse(scan.portal),scan.galaxy)
             if int(params['craft'],16)!=int(hit['seed'],16):
                 raise ValueError('定位与门码核验的飞船不一致，请重新核验')
             if len(cells)>candidate_limit(params) or len({c[3] for c in cells})!=len(cells):

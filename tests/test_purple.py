@@ -83,7 +83,7 @@ def verify_scan(code, packet):
     _, _, total, trios, reference = PURPLE[code]
     assert packet['state'] == 'done', packet['reason']
     assert packet['total'] == packet['scanned'] == total
-    assert packet['counts'] == dict(square=0, T=0, L=0, trio=trios)
+    assert packet['counts'] == dict(square=0, T=0, L=0, Z=0, I=0, trio=trios)
     lat, lon, rank, initial, added = reference
     point, = [p for p in packet['items'] if (round(p['lat'], 3), round(p['lon'], 3)) == (lat, lon)]
     assert point['rank'] == rank and point['type'] == 'trio'

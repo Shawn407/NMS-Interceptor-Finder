@@ -60,18 +60,15 @@ def checked_cell(row,divisions):
     return tuple(row[:3]),int(row[3],16)
 
 
-def prepare(key,body,confirm_planets):
-    import worker
+def prepare(address,body,row,confirm_planets):
     import galaxy
     from systems.emu import STACK,STACK_SIZE
-    key=tuple(key)
     if type(body) is not int or not 1<=body<=6:
         raise ValueError('天体编号无效')
-    row=worker.generate(key,True)
     if not (row['valid'] and row['inhabited'] and row['hasInterceptor']
             and body<=len(row['planets'])):
         raise ValueError('无法核对目标星球')
-    worlds=confirm_planets(key,row,dict(abandoned=False,uncharted=False))
+    worlds=confirm_planets(address,row,dict(abandoned=False,uncharted=False))
     level=target_level(worlds[body-1],body)
     g=galaxy._instance
     e=g.e
@@ -83,7 +80,7 @@ def prepare(key,body,confirm_planets):
         raise ValueError('无法核对居民和星球尺寸')
     # Match the transient record located by confirm_planets. Read Normal
     # sentinels before the generation arena is reused.
-    signature=struct.pack('<QQ',galaxy.pack(key)|(body<<52),e.rq(slot+0x20))
+    signature=struct.pack('<QQ',address|(body<<52),e.rq(slot+0x20))
     arena=e.mu.mem_read(g.mark,e.heap-g.mark)
     if arena.count(signature)!=1:
         raise ValueError('天体记录不唯一')

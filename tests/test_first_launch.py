@@ -14,7 +14,7 @@ from time import monotonic
 from unittest import SkipTest
 from zipfile import ZipFile
 
-from scripts.package import NAME, VERSION
+from scripts.package import ARCHIVE, NAME, VERSION
 from src.adapters.installation import find_game
 from src.adapters.private import helper_digest, PACKAGE_ID
 from tests.live import browser_api, optional_cli
@@ -255,7 +255,7 @@ def check(archive, open_link):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='解压后测试首次配置、激活和再次启动')
-    parser.add_argument('archive', nargs='?', type=Path, default=ROOT / 'dist' / f'{NAME} {VERSION}.zip')
+    parser.add_argument('archive', nargs='?', type=Path, default=ROOT / 'dist' / ARCHIVE)
     parser.add_argument('--open-link', action='store_true', help='另点一次 GitHub 按钮并打开系统浏览器')
     args = parser.parse_args()
     optional_cli(check, args.archive, args.open_link)

@@ -75,7 +75,9 @@ def _services(data_root, source):
     if pool:
         source=pool.source('lookup',source.model)
         # A cancelled scan must not discard a preview for the next portal.
-        locator=Locator(pool.client('sites'),lambda code:locate(source,code,specified=True))
+        def lookup(code,galaxy):
+            return locate(pool.locator_source(source.model,galaxy),code,specified=True)
+        locator=Locator(pool.client('sites'),lookup)
     dispatch=Projects(workshop,source,store,jobs,Library(data_root),Blueprints(data_root),lucky,locator)
 
     try:

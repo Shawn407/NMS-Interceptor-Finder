@@ -1,6 +1,8 @@
 """Technology slots use one-based (row, column), starting at the top left."""
 from math import isfinite
 
+SHAPES=('square','T','L','Z','I','trio')
+
 
 def _slots(cells, size):
     points=set()
@@ -38,13 +40,15 @@ def classify(cells):
                 return 'square'
             if degrees==[1,1,1,3]:
                 return 'T'
-            # The remaining connected shapes are paths. L/J alone has
-            # three collinear cells with one perpendicular extension.
+            # The remaining paths are horizontal (4 rows don't fit),
+            # bent once (L/J), or bent twice (Z/S).
             if degrees==[1,1,2,2]:
-                axes=list(zip(*points))
-                if sorted(len(set(axis)) for axis in axes)==[2,3] and any(
-                        axis.count(value)==3 for axis in axes for value in axis):
+                rows,cols=zip(*points)
+                if len(set(rows))==1:
+                    return 'I'
+                if any(axis.count(value)==3 for axis in (rows,cols) for value in axis):
                     return 'L'
+                return 'Z'
     return None
 
 

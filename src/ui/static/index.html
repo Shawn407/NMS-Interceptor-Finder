@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="token" content="__TOKEN__"><title>无人深空拦截机寻找器</title>
+<meta name="token" content="__TOKEN__"><title>无人深空拦截机寻找器 v0.2.3</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cards.css">
 <link rel="stylesheet" href="/supercharge.css">
 <script defer src="/geometry.js"></script><script defer src="/scene.js"></script><script defer src="/cards.js"></script>
@@ -11,7 +11,7 @@
 <svg width="34" height="32" viewBox="0 0 44 42" aria-hidden="true"><path fill="currentColor" d="M1 4 18 13 21 34 8 20ZM43 4 26 13 23 34 36 20Z"/><path fill="#e07b39" d="M22 0 26 7 22 11 18 7Z"/></svg>
 <strong>INTERCEPTOR FINDER</strong>
 <nav><button class="active" id="work">设计工坊</button><button id="searchTab">星系搜索<span id="unread" aria-live="polite" hidden>0</span></button><button id="scTab">增压定位</button><button id="projectsTab">我的蓝图</button><button id="libraryTab">收藏夹</button></nav>
-<span class="spacer"></span><small>欧几里得</small>
+<span class="spacer"></span>
 <button id="freeNotice" hidden aria-controls="aboutDialog" aria-haspopup="dialog" aria-label="免费工具 · 严禁倒卖与收费使用" title="关于与免费声明">免费<span>工具</span> · 严禁倒卖<span>与收费使用</span></button>
 <button id="openGithub" hidden aria-label="在系统浏览器中打开 GitHub 项目">
 <img src="/github.svg" width="16" alt="">GitHub</button>
@@ -146,7 +146,7 @@
 <button id="myTarget">使用工坊草稿</button>
 <button id="lucky" disabled>随便来一台</button><small id="luckyState" role="status"></small>
 <div id="taskRail" aria-label="抽卡任务栏"></div>
-<small class="asideNote">最多同时运行 8 项。点击任务切换查看。</small>
+<small class="asideNote">批量抽卡仅限欧几里得，最多同时运行 8 项。点击任务切换查看。</small>
 </aside>
 <div class="searchBody">
 <section class="hero">
@@ -227,8 +227,21 @@
 <div id="scPage" class="page" hidden>
 <div class="scHeading">
 <h2>四联增压坐标定位</h2>
-<span>输入欧几里得门码，查找升至 S 级后的增压槽布局</span>
+<span>选择星系维度并输入 12 位门码，查找升至 S 级后的增压槽布局</span>
 <small id="scFallback" hidden>符文为离线示意</small>
+<label class="scDimension">星系维度
+<select id="scGalaxy" title="选择 1–256 维，可用数字键快速定位">
+<optgroup label="常用维度">
+<option value="0">1 · 欧几里得 (Euclid)</option>
+<option value="1">2 · 希尔伯特</option>
+<option value="2">3 · 卡吕普索</option>
+<option value="9">10 · 艾森塔姆</option>
+<option value="18">19 · 伊斯多莱荣</option>
+<option value="255">256 · 奥德尤塔莱</option>
+</optgroup>
+<optgroup id="scOtherGalaxies" label="其他维度"></optgroup>
+</select>
+</label>
 </div>
 <section class="scConsole" aria-label="定位目标">
 <div class="scInput">
@@ -273,6 +286,10 @@
 <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M0 3h4v4H0z M6 3h4v4H6z M12 3h4v4h-4z M6 9h4v4H6z"/></svg>T 型四联 <b>0</b></button>
 <button id="scL" data-shape="L" role="tab" aria-controls="scResults" aria-selected="false">
 <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M0 3h4v4H0z M0 9h4v4H0z M6 9h4v4H6z M12 9h4v4h-4z"/></svg>L 型四联 <b>0</b></button>
+<button id="scZ" data-shape="Z" role="tab" aria-controls="scResults" aria-selected="false">
+<svg aria-hidden="true" viewBox="0 0 16 16"><path d="M0 3h4v4H0z M6 3h4v4H6z M6 9h4v4H6z M12 9h4v4h-4z"/></svg>Z 型四联 <b>0</b></button>
+<button id="scI" data-shape="I" role="tab" aria-controls="scResults" aria-selected="false">
+<svg aria-hidden="true" viewBox="0 0 20 20"><path d="M0 8h4v4H0z M5 8h4v4H5z M10 8h4v4h-4z M15 8h4v4h-4z"/></svg>一字四联 <b>0</b></button>
 <button id="scTrio" data-shape="trio" role="tab" aria-controls="scResults" aria-selected="false">
 <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M0 0h4v4H0z M0 6h4v4H0z M0 12h4v4H0z M12 6h4v4h-4z"/></svg>3+1 布局 <b>0</b></button>
 </div>
@@ -282,7 +299,7 @@
 </div>
 </div>
 <div class="scGuide">
-<p title="实际扑空比例尚未统计。这里列出的是候选点，是否有船以实地为准。">为实现极速离线扫描，已跳过地表海拔与海洋判定；极少数坐标可能落入水域或陡坡未刷船，如现场扑空请顺延前往下一个坐标。</p>
+<p title="实际未刷船的比例尚未统计，是否有船以实地为准。">为实现极速离线扫描，已跳过地表海拔、坡度与海洋判定；极少数候选点可能因地形被剔除，如现场未刷船请顺延前往下一个坐标。</p>
 <div class="scLegend"><span class="scInitial"></span>初始自带<span class="scAdded"></span>升 S 新增</div>
 </div>
 <div id="scResults" role="tabpanel" aria-labelledby="scSquare"></div>

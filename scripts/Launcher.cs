@@ -29,7 +29,7 @@ internal sealed class Launcher : Form
 
     private Launcher()
     {
-        Text = "Interceptor Finder";
+        Text = "Interceptor Finder v" + Application.ProductVersion;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);

@@ -260,7 +260,7 @@ finally:
 
 class Desktop(unittest.TestCase):
     def test_portable_identity(self):
-        from scripts.package import VERSION
+        from scripts.package import ARCHIVE, VERSION
         guide=Path('README.md').read_text(encoding='utf8').split('## 开发者专区')[0]
         self.assertIn('无人深空拦截机寻找器 '+VERSION,guide)
         self.assertIn('按当前造型一键生成寻船条件',guide)
@@ -272,7 +272,9 @@ class Desktop(unittest.TestCase):
         for step in ('Releases','完整解压','一键配置寻船引擎','手动选择游戏文件夹','更多信息','仍要运行'):
             self.assertIn(step,guide)
         self.assertNotIn('py -3.', guide)
-        self.assertIn('Text = "Interceptor Finder";',Path('scripts/Launcher.cs').read_text(encoding='utf8'))
+        self.assertEqual(ARCHIVE,f'NMS-Interceptor-Finder-v{VERSION}.zip')
+        self.assertIn(ARCHIVE,guide)
+        self.assertIn('Text = "Interceptor Finder v" + Application.ProductVersion;',Path('scripts/Launcher.cs').read_text(encoding='utf8'))
 
     def test_allowlist(self):
         paths=files()
