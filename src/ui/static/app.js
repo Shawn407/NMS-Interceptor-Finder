@@ -649,10 +649,61 @@ function firstUse(initial){
   }
   if(!initial.available||initial.ready)return
   const panel=$('setupPanel'),choose=$('setupChoose'),install=$('setupInstall')
+  const dialog=$('setupDialog'),help=$('setupHelp'),offline=$('setupImport')
+  const component=$('setupComponent'),feedback=$('setupFeedback'),manual=$('setupManualCopy')
   panel.hidden=false
   let checking=false,last=initial,timerId
+  async function copy(text,message){
+    try{
+      await navigator.clipboard.writeText(text)
+      manual.hidden=true
+      put(feedback,message)
+    }catch{
+      manual.value=text
+      manual.hidden=false
+      manual.focus()
+      manual.select()
+      put(feedback,'已选中内容，请按 Ctrl + C 复制。')
+    }
+  }
+  function guide(){
+    const missing=last.missing||[],components=last.components||[]
+    const canImport=!last.engine&&!checking
+    put($('setupDialogTitle'),last.failed?'寻船引擎配置未完成':'离线安装说明')
+    put($('setupProblem'),last.message)
+    $('setupProblem').hidden=!last.failed
+    $('setupInstructions').hidden=$('setupDialogImport').hidden=!canImport
+    $('setupDownloads').hidden=!components.length
+    component.replaceChildren(...components.map(c=>new Option(c.filename,c.filename)))
+    if(missing.length)component.value=missing[0]
+    const names=missing.map(file=>components.find(c=>c.filename===file)?.name||file)
+    put($('setupMissing'),'还缺 '+names.length+' 个组件 · '+names.join('、'))
+    $('setupMissing').hidden=!canImport||!names.length
+    $('setupDetails').hidden=!last.failed
+    $('setupDetails').open=false
+    const report=['拦截机寻找器 v'+initial.version,last.message]
+    const diagnostics=last.diagnostics||[]
+    if(diagnostics.some(line=>line.includes('默认网络')||line.includes('直连'))){
+      report.push(diagnostics.some(line=>line.includes('直连'))?'已尝试直连':'未触发直连回退')
+    }
+    put($('setupReport'),report.concat(diagnostics).join('\n'))
+    $('setupRetry').hidden=!last.failed&&!missing.length
+    put($('setupRetry'),last.failed?'重试':'联网补齐')
+    manual.hidden=true
+    put(feedback,'')
+    dialog.showModal()
+    dialog.scrollTop=0
+  }
+  help.onclick=guide
+  $('setupClose').onclick=()=>dialog.close()
+  $('setupCopyLink').onclick=()=>{
+    const selected=last.components.find(c=>c.filename===component.value)
+    if(selected)copy(selected.url,'已复制镜像链接，请粘贴到浏览器中打开。')
+  }
+  $('setupCopyFile').onclick=()=>copy(component.value,'已复制文件名，可粘贴到浏览器的查找框。')
+  $('setupCopyError').onclick=()=>copy($('setupReport').textContent,'已复制报错信息。')
   function pending(busy){
-    choose.disabled=install.disabled=busy
+    choose.disabled=install.disabled=offline.disabled=help.disabled=busy
     panel.setAttribute('aria-busy',String(busy))
   }
   function show(next){
@@ -664,31 +715,40 @@ function firstUse(initial){
     const title=activated?'配置完成':busy?'正在配置寻船引擎':
       next.failed?'配置未完成':!next.engine?'启用真实寻船与模型预览':
       !next.game?'请选择游戏文件夹':'检查游戏版本'
-    const hint=!next.engine?'首次使用需联网下载几十 MB 的运行组件，只需配置一次。':
+    const hint=!next.engine?'首次联网下载约 38 MB，也可以直接导入离线组件包。':
       !next.game?'请选择包含 Binaries 和 GAMEDATA 的游戏安装目录。':
       '当前游戏版本可能不兼容，请到 GitHub 查看更新。'
     put($('setupTitle'),title)
-    put($('setupMessage'),activated?'正在打开真实寻船功能…':next.message||hint)
+    const message=activated?'正在打开真实寻船功能…':next.message||hint
+    put($('setupMessage'),message)
+    $('setupMessage').title=message
+    offline.hidden=busy||next.engine||checking
+    help.hidden=busy||(next.engine&&!next.failed)
+    put(help,next.failed?'查看报错详情':next.missing?.length?'查看缺少的组件':'离线安装说明')
     const percent=Math.max(0,Math.min(100,Math.round(next.progress||0)))
     $('setupMeter').hidden=!busy
     $('setupProgress').value=percent
     put($('setupPercent'),percent+'%')
     install.hidden=next.engine&&!busy&&!next.failed
-    put(install,next.failed?'重试':busy?'配置中…':'一键配置寻船引擎')
+    put(install,next.failed?'重试':busy?'配置中…':next.missing?.length?'联网补齐':'一键配置寻船引擎')
     choose.classList.toggle('primary',install.hidden)
     if(activated){
       // Only a newly activated reader refreshes this page. Subsequent loads
       // see the new revision in init and do not start a reload loop.
       setTimeout(()=>location.reload(),450)
     }else if(next.busy){
-      timerId=setTimeout(()=>request('setupStatus'),500)
+      timerId=setTimeout(()=>request('setupStatus'),300)
+    }else if(next.failed){
+      guide()
     }
   }
   async function request(action){
+    if(dialog.open)dialog.close()
     clearTimeout(timerId)
     pending(true)
     if(action==='setupChoose')put($('setupMessage'),'请在弹出的窗口中选择游戏安装目录。')
     if(action==='setupInstall')put($('setupMessage'),'正在准备环境…')
+    if(action==='setupImport')put($('setupMessage'),'请选择离线组件 ZIP 或 .whl 文件。')
     try{
       const response=await api(action)
       checking=false
@@ -701,7 +761,8 @@ function firstUse(initial){
     }
   }
   choose.onclick=()=>request('setupChoose')
-  install.onclick=()=>request(checking?'setupStatus':'setupInstall')
+  offline.onclick=$('setupDialogImport').onclick=()=>request('setupImport')
+  install.onclick=$('setupRetry').onclick=()=>request(checking?'setupStatus':'setupInstall')
   show(initial)
 }
 async function start(){

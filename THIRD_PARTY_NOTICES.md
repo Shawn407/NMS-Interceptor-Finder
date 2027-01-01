@@ -30,9 +30,9 @@ Copyright (c) 2026 Shikhar Tiwari
 
 ## 本机单独安装的读取引擎
 
-[开发者依赖清单](requirements.txt) 固定 Windows x64 与 CPython 3.12 适用的轮包和 SHA-256。桌面包包含项目自身的只读引擎源码及已注明来源的 MIT 上游代码。仓库和桌面包均不包含下表列出的七种外部依赖的源码、轮包或二进制。
+[开发者依赖清单](requirements.txt) 固定 Windows x64 与 CPython 3.12 适用的轮包和 SHA-256。桌面包包含项目自身的只读引擎源码及已注明来源的 MIT 上游代码。Git 跟踪的文件与桌面主包均不含下表七项外部依赖的源码、轮包或二进制。
 
-玩家点击配置时，[一键安装器](src/adapters/bootstrap.py) 复用随包提供的 CPython 3.14.4 嵌入式运行库，并从 files.pythonhosted.org 获取相同版本的七项 x64 依赖，使用匹配 3.14 的轮包。安装前验证运行库、引擎源码和每个轮包的长度与 SHA-256。安装器在独立目录展开组件及轮包内的许可文件。本地安装环境不属于项目分发物。
+桌面版的[一键安装器](src/adapters/bootstrap.py) 复用主包中的 CPython 3.14.4 嵌入式运行库。在线配置从清华、阿里云、腾讯云、中科大镜像和 PyPI 依次尝试下载，离线配置读取与此版本配套的组件 ZIP 或原版轮包。两种方式都以程序内置清单为准，校验运行库、引擎源码和各轮包的长度与 SHA-256。轮包和随附的许可文件安装到独立本机目录。
 
 下表按对应版本的元数据、随包许可及上游核心声明核对。
 
@@ -41,12 +41,19 @@ Copyright (c) 2026 Shikhar Tiwari
 | [Unicorn 2.1.4](https://www.unicorn-engine.org/) | Unicorn Engine 开发者及各上游权利人 | [核心 GPLv2](https://github.com/unicorn-engine/unicorn#license)，Python 包元数据标注 BSD。隔离内存计算，不能把绑定层标注套用到核心 |
 | [pefile 2024.8.26](https://pypi.org/project/pefile/2024.8.26/) | Ero Carrera | MIT，读取 PE 格式 |
 | [hgpaktool 1.1.3](https://pypi.org/project/hgpaktool/1.1.3/) | monkeyman192 | MIT，读取资源封包 |
-| [lz4 4.4.5](https://pypi.org/project/lz4/4.4.5/) | Steeve Morin 等 | BSD-3-Clause，解压 |
-| [zstandard 0.26.0](https://pypi.org/project/zstandard/0.26.0/) | Gregory Szorc 等 | BSD-3-Clause，解压 |
-| [NumPy 2.6.0](https://pypi.org/project/numpy/2.6.0/) | NumPy Developers 及内含库权利人 | BSD-3-Clause、0BSD、MIT、CC0-1.0 等，矩阵、颜色和网格运算。轮包附带库另有通知 |
+| [lz4 4.4.5](https://pypi.org/project/lz4/4.4.5/) | Steeve Morin 等 | BSD-3-Clause。原生 LZ4 1.9.4 与 xxHash 采用 BSD-2-Clause，解压 |
+| [zstandard 0.26.0](https://pypi.org/project/zstandard/0.26.0/) | Gregory Szorc 等 | BSD-3-Clause。原生 Zstandard 1.6.0 采用 BSD 许可选项，解压 |
+| [NumPy 2.6.0](https://pypi.org/project/numpy/2.6.0/) | NumPy Developers 及内含库权利人 | BSD-3-Clause、0BSD、MIT、CC0-1.0 等，矩阵、颜色和网格运算。Windows 轮包另附 OpenBLAS、LAPACK、GCC 运行库例外及微软运行库条款 |
 | [Pillow 13.0.0](https://pypi.org/project/pillow/13.0.0/) | PIL 与 Pillow 贡献者 | MIT-CMU，内存图像解码与转换 |
 
-**分发边界。** 引擎中 systems/emu.py 及增压定位的 grid、inventory、locator 模块会在运行时使用 Unicorn。进程分离本身不能免除许可义务。仓库不提供已安装环境。若再分发含核心的组合程序，须按 [GPL 第 2 版](https://opensource.org/license/gpl-2-0) 核对整体适用范围、许可文本、修改声明、对应源码与构建材料的提供方式，以及其他组件兼容性。GPLv2 不允许在其覆盖的作品上附加非商业使用限制。请勿将安装环境、轮包或含 Unicorn 核心的组合程序作为本项目的非商业发行版分发。
+### 独立离线组件包
+
+[独立构建脚本](scripts/build_offline_pack.py) 另行生成 NMS-Engine-Offline-Pack-win64.zip。[许可材料脚本](scripts/offline_licenses.py) 只在生成这个 ZIP 时使用。第三方组件各自按原许可提供，不附加本项目的非商业限制。再分发请保留原版轮包以及以下两组材料。
+
+- **licenses/** 收录各组件的许可和署名，含 Unicorn 核心 GPLv2、接口头文件所列 LGPL2、QEMU 声明和原生库许可。NumPy 轮包的 LICENSE.txt 标明动态 OpenBLAS 采用 BSD-3-Clause，LAPACK 采用 BSD-3-Clause-Open-MPI，GCC 运行库附带运行库例外，另有 Microsoft Visual Studio Distributable Code 条款。Pillow 内含的 FreeType 项目和 Independent JPEG Group 等署名见随附说明。
+- **sources/** 收录 [PyPI 发布的 Unicorn 2.1.4 原始源码包](https://pypi.org/project/unicorn/2.1.4/#files)，其中含核心、QEMU、接口、Python 绑定、CMake 配置及安装脚本，另附[同版本的编译说明](https://github.com/unicorn-engine/unicorn/blob/2.1.4/docs/COMPILE.md)和常量生成器原文。脚本核验归档摘要，并对比轮包与源码包中的绑定及接口。未验证重新编译的 DLL 与上游轮包逐字节相同。
+
+**分发边界。** [GPL 第 2 版第 3、6 条](https://opensource.org/license/gpl-2-0)涉及二进制再分发时的对应源码、构建和安装材料及不得额外限权等要求。引擎的 systems/emu.py 及增压定位的 grid、inventory、locator 模块在运行时使用 Unicorn。进程分离或分成两个下载包本身不能保证许可兼容。请勿将已安装环境、轮包或含 Unicorn 核心的组合程序作为本项目的非商业发行版分发。改变打包、组合或提供方式时，请重新核对各项许可、提供对应源码的方式及组合后的适用范围。
 
 ## 桌面构建与测试
 

@@ -543,7 +543,12 @@ button.pause{color:#ffe0af;background:#3a3229;border-color:#67563c}
  height:var(--setupHeight);border-bottom:1px solid #ffffff13
 }
 .setupInfo{flex:1;min-width:0;border-left:2px solid var(--amber);padding-left:14px}
-#setupTitle,#setupMessage{display:block}
+.setupLead{display:flex;align-items:center;gap:12px}
+#setupHelp{min-height:22px;border:0;border-radius:2px;line-height:20px;padding:0 4px;color:var(--a);font-size:12px;background:transparent}
+#setupHelp:hover:enabled{color:#ffc594;text-decoration:underline}
+#setupImport{border-color:#976340;color:#ffc795;background:#302720}
+#setupImport:hover:enabled{background:#453428;border-color:var(--amber)}
+#setupMessage{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 #setupTitle{font-size:14px;font-weight:600;line-height:22px}
 #setupMessage{font-size:13px;color:#b7c0cd;line-height:19px}
 #setupPanel.failed #setupMessage{color:#f3ba81}
@@ -555,6 +560,32 @@ button.pause{color:#ffe0af;background:#3a3229;border-color:#67563c}
 #setupPercent{width:4ch;text-align:right;color:var(--a)}
 .setupActions{flex:none}
 #setupInstall{min-width:132px}
+#setupDialog{width:min(592px,94vw);max-height:92dvh;overflow:auto}
+#setupDialog .cap{padding-bottom:10px;border-bottom:1px solid var(--line)}
+#setupDialog p{font-size:13px;line-height:1.65;color:#d2d8e1;margin:9px 0;overflow-wrap:anywhere}
+#setupDialog :is(#setupProblem,#setupMissing){color:#ffc795}
+#setupDownloads{margin-top:15px}
+#setupDownloads label{margin:0 0 5px;color:var(--text)}
+.setupLinks{display:flex;align-items:center;gap:6px}
+.setupLinks button{padding-inline:8px}
+#setupComponent{margin:0;flex:1;font:13px/1.5 Consolas,monospace}
+#setupDownloads small{display:block;margin-top:5px}
+#setupDialog .setupActions{justify-content:flex-end;border-top:1px solid var(--line);padding-top:14px}
+#setupDetails{margin-top:14px}
+#setupDetails summary{cursor:pointer;color:#ffc795;font-size:13px}
+#setupReport{font:12px/1.65 Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap;overflow-wrap:anywhere;
+ max-height:23dvh;overflow:auto;margin:8px 0;padding:10px;background:#13161c;color:#d1d7e0}
+#setupCopyError{font-size:12px;min-height:30px}
+#setupFeedback{display:block;font-size:13px;min-height:22px;margin:6px 0;color:#ffc795}
+#setupManualCopy{resize:vertical;width:100%;padding:6px;background:var(--bg);border:1px solid var(--line)}
+@media(max-height:620px){
+ #setupDialog{padding:14px 18px}
+ #setupDialog .cap{padding-bottom:5px;margin-bottom:5px}
+ #setupDialog p{line-height:1.5;margin:5px 0}
+ #setupDetails,#setupDownloads{margin-top:9px}
+ #setupReport{max-height:15dvh}
+ #setupDialog .setupActions{padding-top:8px}
+}
 @media(min-width:821px){
  #setupPanel:not([hidden])~:is(main,#scPage){height:calc(100dvh - var(--header) - var(--setupHeight))}
 }
@@ -568,6 +599,9 @@ button.pause{color:#ffe0af;background:#3a3229;border-color:#67563c}
  header{gap:6px}
  header strong{font-size:13px;letter-spacing:.09em}
  #setupPanel{gap:10px}
+ #setupPanel .setupActions{gap:6px}
+ #setupPanel .setupActions button{font-size:12px;padding-inline:8px}
+ #setupInstall{min-width:117px}
  #setupMeter{width:120px}
  #setupTitle{font-size:13px;line-height:19px}
  #setupMessage{line-height:17px}
@@ -583,8 +617,11 @@ button.pause{color:#ffe0af;background:#3a3229;border-color:#67563c}
  header>svg{width:23px}
  #openGithub{gap:3px;font-size:12px;padding:3px}
  .badge{font-size:11px;padding-left:5px}
- .setupActions,#setupMeter{width:100%;flex-basis:100%}
- .setupActions button{flex:1;padding:4px;font-size:12px}
+ .setupActions,#setupMeter{width:100%;flex-basis:100%;flex-wrap:wrap}
+ .setupActions button{flex:1 1 auto;padding:4px;font-size:12px}
+ .setupLinks{display:grid;grid-template-columns:1fr 1fr}
+ #setupComponent{grid-column:1/-1}
+ #setupDialog{padding:14px}
 }
 @media(prefers-reduced-motion:reduce){
  #setupProgress::-webkit-progress-value{transition:none}

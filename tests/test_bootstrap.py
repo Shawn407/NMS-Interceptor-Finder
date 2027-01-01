@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from zipfile import ZipFile
 
-from src.adapters import bootstrap as setup
+from src.adapters import bootstrap as setup, mirrors
 
 
 def archive(name, body=b'example'):
@@ -49,7 +49,7 @@ class BootstrapTests(TestCase):
 
     def test_network_failure_can_retry_without_partial_install(self):
         for _ in range(2):
-            with patch.object(setup, '_open', side_effect=TimeoutError('private detail')):
+            with patch.object(mirrors, '_open', side_effect=TimeoutError('private detail')):
                 with self.assertRaises(setup.DownloadError) as failure:
                     self.install()
             self.assertIn('网络', str(failure.exception))
@@ -61,10 +61,14 @@ class BootstrapTests(TestCase):
         valid = sha256(body).hexdigest()
         url = setup.WHEELS[0][0]
         for digest, size in [('0' * 64, 3), (valid, 2), (valid, 4)]:
-            with patch.object(setup, '_open', return_value=io.BytesIO(body)):
-                with self.assertRaises(setup.IntegrityError):
-                    setup._download((url, size, digest), lambda n: None, self.cancel)
-        with patch.object(setup, '_open', return_value=io.BytesIO(body)):
+            spec = (url, size, digest)
+            with patch.object(mirrors, '_open', side_effect=lambda *args:io.BytesIO(body)), \
+                    patch.object(setup, 'WHEELS', (spec,)):
+                with self.assertRaises(setup.DownloadError) as error:
+                    setup._download(spec, lambda n: None, self.cancel)
+                self.assertEqual(len(error.exception.diagnostics), 5)
+        with patch.object(mirrors, '_open', return_value=io.BytesIO(body)), \
+                patch.object(setup, 'WHEELS', ((url,3,valid),)):
             self.assertEqual(setup._download((url, 3, valid), lambda n: None, self.cancel), body)
         with self.assertRaises(setup.IntegrityError):
             setup._download(('https://example.org/other', 3, valid), lambda n: None, self.cancel)

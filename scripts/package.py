@@ -28,7 +28,7 @@ WEBVIEW=('webview.nupkg',
 
 def files():
     return ['src/'+s for s in (
-        'release.py','ui/setup.py','adapters/bootstrap.py',
+        'release.py','ui/setup.py','adapters/bootstrap.py','adapters/offline.py','adapters/mirrors.py',
         'supercharge/grid.py','supercharge/locator.py','supercharge/inventory.py',
         'supercharge/geometry.py','supercharge/scan.py','ui/static/supercharge.js','ui/static/supercharge.css',
         'main.py','adapters/installation.py','adapters/private.py','adapters/region.py','adapters/pool.py','adapters/process.py',

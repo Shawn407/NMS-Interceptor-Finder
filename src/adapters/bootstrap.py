@@ -1,22 +1,23 @@
 """Install a standalone, pinned x64 reader without pip or a system interpreter."""
 from hashlib import sha256
-from http.client import HTTPException
 from io import BytesIO
 import os
 from pathlib import Path, PureWindowsPath
 import stat
 from tempfile import TemporaryDirectory
 from time import monotonic
-from urllib.request import HTTPRedirectHandler, build_opener
 from zipfile import BadZipFile, ZipFile
 
 from scripts.setup_engine import ROOT, copy_sources, sources
-from . import process
+from . import mirrors, process
 from .private import PACKAGE_ID, helper_digest, source_digest
 
 
 class SetupError(RuntimeError):
     """Safe, player-facing failure message."""
+    def __init__(self, message, diagnostics=()):
+        super().__init__(message)
+        self.diagnostics = tuple(diagnostics)
 
 
 class DownloadError(SetupError):
@@ -78,37 +79,22 @@ def _check(cancel):
         raise InterruptedError('已取消配置')
 
 
-class _DirectOnly(HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        return None
-
-
-def _open(url):
-    return build_opener(_DirectOnly()).open(url, timeout=10)
-
-
-def _download(spec, advance, cancel):
-    url, size, digest = spec
-    if url not in {item[0] for item in (*WHEELS, _EMBED)}:
+def _download(spec, advance, cancel, announce=lambda _: None, diagnostics=None):
+    if spec not in (*WHEELS, _EMBED):
         raise IntegrityError(_MISMATCH)
-    data = bytearray()
-    _check(cancel)
+    log = [] if diagnostics is None else diagnostics
     try:
-        with _open(url) as response:
-            while len(data) <= size:
-                _check(cancel)
-                chunk = response.read1(min(131072, size + 1 - len(data)))
-                if not chunk:
-                    break
-                data.extend(chunk)
-                advance(len(chunk))
-    except (OSError, HTTPException) as exc:
-        _check(cancel)
-        raise DownloadError('组件下载中断了，请检查网络后重试。') from exc
-    _check(cancel)
-    if len(data) != size or sha256(data).hexdigest() != digest:
-        raise IntegrityError(_MISMATCH)
-    return data
+        return mirrors.fetch(spec, advance, cancel, announce, log)
+    except mirrors.MirrorError as exc:
+        raise DownloadError(str(exc), log) from exc
+
+
+def file_error(exc):
+    code = getattr(exc, 'winerror', None)
+    if isinstance(exc, PermissionError) or code in (5, 32, 33):
+        detail = f'WinError {code}' if code else 'PermissionError'
+        return SetupError('文件被占用或没有读写权限。请关闭其他窗口，检查杀毒软件隔离区、解压目录和安装目录权限。', [detail])
+    return SetupError('无法读写组件，请确认文件存在、磁盘空间充足，且文件夹可写。')
 
 
 def _reserved(name):
@@ -144,13 +130,15 @@ def _extract(data, folder, cancel):
                     dst.write(chunk)
 
 
-def _runtime(base, progress, cancel):
+def _runtime(base, progress, cancel, diagnostics, offline):
     base.mkdir(parents=True)
     packaged = (ROOT / 'python314._pth').is_file()
     if not packaged:
         # Source checkout. Only the desktop package already has the interpreter.
+        if offline:
+            raise SetupError('离线安装需要桌面版自带的运行环境，请完整解压桌面版后再导入。')
         progress(3, '正在下载运行环境')
-        data = _download(_EMBED, lambda n: None, cancel)
+        data = _download(_EMBED, lambda n: None, cancel, lambda msg: progress(3, msg), diagnostics)
         _extract(data, base, cancel)
     digest = sha256()
     for name in sorted(_RUNTIME_FILES):
@@ -188,28 +176,43 @@ def _check_imports(root, cancel):
         process.stop(child)
 
 
-def _prepare(root, progress, cancel):
+def _prepare(root, progress, cancel, supplied, offline, diagnostics):
     files = sources()
     if source_digest(files) != PACKAGE_ID:
         raise IntegrityError('程序文件校验失败，请重新完整解压后重试。')
-    _runtime(root / 'env/Scripts', progress, cancel)
+    _runtime(root / 'env/Scripts', progress, cancel, diagnostics, offline)
     copy_sources(root, files)
 
     total = sum(spec[1] for spec in WHEELS)
-    received = 0
-    last = 0
+    received, percent = 0, 8
+    label = ''
+
+    def announce(message):
+        nonlocal label
+        label = message
+        progress(percent, message)
 
     def advance(count):
-        nonlocal received, last
+        nonlocal received, percent
         received += count
-        percent = 8 + int(received * 81 / total)
-        if percent > last:
-            last = percent
-            progress(percent, f'正在下载组件 · {received / 1e6:.1f} / {total / 1e6:.1f} MB')
+        new = 8 + int(received * 81 / total)
+        if new > percent:
+            percent = new
+            progress(percent, f'{label} · {received / 1e6:.1f} / {total / 1e6:.1f} MB')
 
-    advance(0)
     for spec in WHEELS:
-        data = _download(spec, advance, cancel)
+        _check(cancel)
+        name = spec[0].rsplit('/', 1)[1]
+        if name in supplied:
+            announce('正在安装本地组件 · ' + name.split('-')[0])
+            data = supplied[name]
+            if len(data) != spec[1] or sha256(data).hexdigest() != spec[2]:
+                raise IntegrityError('本地组件校验失败，请重新导入。')
+            advance(len(data))
+        elif offline:
+            raise IntegrityError('当前离线文件不完整，请补齐组件后重试。')
+        else:
+            data = _download(spec, advance, cancel, announce, diagnostics)
         _extract(data, root / 'env/Lib/site-packages', cancel)
     progress(92, '正在校验寻船引擎')
     if helper_digest(root) != PACKAGE_ID:
@@ -218,18 +221,19 @@ def _prepare(root, progress, cancel):
     _check_imports(root, cancel)
 
 
-def install_reader(root, progress, cancel):
+def install_reader(root, progress, cancel, *, supplied=None, offline=False):
     """Publish only a complete, smoke-tested directory on the same volume."""
     root = Path(root)
     if os.path.lexists(root):
         raise FileExistsError('已有引擎目录，未覆盖原有文件。')
     _check(cancel)
+    diagnostics = []
     progress(1, '正在准备运行环境')
     try:
         root.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(prefix='.finder-', dir=root.parent) as work:
             stage = Path(work).resolve() / 'reader'
-            _prepare(stage, progress, cancel)
+            _prepare(stage, progress, cancel, supplied or {}, offline, diagnostics)
             _check(cancel)
             if os.path.lexists(root):
                 raise FileExistsError('已有引擎目录，未覆盖原有文件。')
@@ -239,5 +243,6 @@ def install_reader(root, progress, cancel):
     except (BadZipFile, ValueError) as exc:
         raise IntegrityError(_MISMATCH) from exc
     except OSError as exc:
-        raise SetupError('无法保存引擎，请检查磁盘空间和文件夹写入权限后重试。') from exc
+        raise file_error(exc) from exc
     progress(100, '寻船引擎已配置')
+    return tuple(diagnostics)

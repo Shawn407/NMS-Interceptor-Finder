@@ -290,7 +290,8 @@ class Desktop(unittest.TestCase):
         from scripts.setup_engine import MODULES
         self.assertEqual({p for p in paths if p.startswith('src/engine/')},
                          {'src/engine/'+name for name in MODULES})
-        for path in ('src/ui/setup.py','src/adapters/bootstrap.py','scripts/setup_engine.py','requirements.txt'):
+        for path in ('src/ui/setup.py','src/adapters/bootstrap.py','src/adapters/mirrors.py',
+                     'src/adapters/offline.py','scripts/setup_engine.py','requirements.txt'):
             self.assertIn(path,paths)
         self.assertEqual(len(paths),len(set(paths)))
         self.assertFalse(any(any(x in p.lower() for x in ('unicorn','fixtures','upstream',

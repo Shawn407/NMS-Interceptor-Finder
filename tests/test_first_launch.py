@@ -27,8 +27,8 @@ PROJECT = 'https://github.com/Shawn407/NMS-Interceptor-Finder'
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def choose_folder(service, folder):
-    """Drive only the test reader's SHBrowseForFolder dialog. Never use the clipboard."""
+def choose_folder(service, folder, *, component=False):
+    """Drive only the isolated test reader's native picker, without using the clipboard."""
     from ctypes import wintypes as wt
     import ctypes as ct
     ui = ct.WinDLL('user32', use_last_error=True)
@@ -70,18 +70,27 @@ def choose_folder(service, folder):
             children = controls(dialog)
             edits = [h for h, name, _ in children if name == 'edit']
             ok = [h for h, name, number in children if name == 'button' and number == 1]
+            if component:
+                title = ct.create_unicode_buffer(128)
+                ui.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+                ui.GetWindowTextW(dialog, title, len(title))
+                if title.value != '导入离线组件包':
+                    continue
+                fields = [h for h, name, number in children if name == 'edit' and number in (1001,1152)]
+                if fields:
+                    edits = fields
             if (len(edits) == len(ok) == 1 and
-                    any(name == 'systreeview32' for _, name, _ in children)):
+                    (component or any(name == 'systreeview32' for _, name, _ in children))):
                 return edits[0], ok[0]
-    edit, button = wait(find, 20, '未找到测试进程的 Windows 文件夹选择框')
+    edit, button = wait(find, 20, '未找到测试进程的 Windows 选择框')
     path = ct.create_unicode_buffer(str(folder))
     result = ct.c_size_t()
     assert owned(edit)
     assert ui.SendMessageTimeoutW(edit, 0x0C, 0, ct.addressof(path), 2, 6000, ct.byref(result))
     assert result.value
-    wait(lambda: owned(button) and ui.IsWindowEnabled(button), 10, '文件夹不可选')
+    wait(lambda: owned(button) and ui.IsWindowEnabled(button), 10, '目标不可选')
     assert ui.SendMessageTimeoutW(button, 0xF5, 0, 0, 2, 6000, ct.byref(result))
-    print('Windows 文件夹选择框已确认', flush=True)
+    print('Windows 组件选择框已确认' if component else 'Windows 文件夹选择框已确认', flush=True)
 
 
 def extract(archive, folder):
@@ -139,7 +148,7 @@ def setup(page, family, game, settings):
         if state is None:
             continue
         if state['failed']:
-            raise AssertionError(state['message'])
+            raise AssertionError((state['message'], state.get('diagnostics')))
         if state['ready']:
             break
         if state['busy']:
@@ -154,6 +163,8 @@ def setup(page, family, game, settings):
         raise AssertionError(('等待安装超时', state))
     assert len(progress) >= 2 and progress == sorted(progress), progress
     print('引擎安装完成', round(monotonic()-start, 2), 's', flush=True)
+    print('下载详情', state['diagnostics'], flush=True)
+    assert len([s for s in state['diagnostics'] if '校验通过' in s]) == 7
 
 
 def check_ready(page, engine, family):

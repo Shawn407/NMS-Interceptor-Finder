@@ -10,12 +10,14 @@ if __package__.startswith('src.'):
     from ..release import VERSION, REPOSITORY
     from ..adapters.installation import find_game, verify_build
     from ..adapters.private import installed_source
-    from ..adapters.bootstrap import SetupError, install_reader
+    from ..adapters import offline, mirrors
+    from ..adapters.bootstrap import ROOT, SetupError, install_reader, file_error
 else:
     from release import VERSION, REPOSITORY
     from adapters.installation import find_game, verify_build
     from adapters.private import installed_source
-    from adapters.bootstrap import SetupError, install_reader
+    from adapters import offline, mirrors
+    from adapters.bootstrap import ROOT, SetupError, install_reader, file_error
 
 def settings_path():
     return Path(os.environ['LOCALAPPDATA']) / 'NMS-Interceptor-Finder-Public' / 'settings.json'
@@ -65,10 +67,52 @@ def open_repository():
         return False
 
 
-class Configuration:
-    actions = ('setupStatus', 'setupInstall', 'setupChoose', 'openGithub')
+def choose_components():
+    """GetOpenFileNameW, with multi-selection, no shell execution and no cwd change."""
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    if os.name != 'nt':
+        raise SetupError('请在 Windows 桌面版选择组件。')
 
-    def __init__(self, root, source, activate):
+    class OpenFileName(ct.Structure):
+        _fields_ = [
+            ('lStructSize', wt.DWORD), ('hwndOwner', wt.HWND), ('hInstance', wt.HINSTANCE),
+            ('lpstrFilter', wt.LPCWSTR), ('lpstrCustomFilter', wt.LPWSTR),
+            ('nMaxCustFilter', wt.DWORD), ('nFilterIndex', wt.DWORD),
+            ('lpstrFile', wt.LPWSTR), ('nMaxFile', wt.DWORD), ('lpstrFileTitle', wt.LPWSTR),
+            ('nMaxFileTitle', wt.DWORD), ('lpstrInitialDir', wt.LPCWSTR), ('lpstrTitle', wt.LPCWSTR),
+            ('Flags', wt.DWORD), ('nFileOffset', wt.WORD), ('nFileExtension', wt.WORD),
+            ('lpstrDefExt', wt.LPCWSTR), ('lCustData', wt.LPARAM), ('lpfnHook', wt.LPVOID),
+            ('lpTemplateName', wt.LPCWSTR), ('pvReserved', wt.LPVOID),
+            ('dwReserved', wt.DWORD), ('FlagsEx', wt.DWORD),
+        ]
+
+    dialog = ct.WinDLL('comdlg32')
+    dialog.GetOpenFileNameW.argtypes = [ct.POINTER(OpenFileName)]
+    dialog.GetOpenFileNameW.restype = wt.BOOL
+    buf = ct.create_unicode_buffer(32768)
+    form = OpenFileName(lStructSize=ct.sizeof(OpenFileName), nMaxFile=len(buf),
+                        lpstrFile=ct.cast(buf, wt.LPWSTR), lpstrTitle='导入离线组件包',
+                        lpstrFilter='离线组件包或原始组件 (*.zip;*.whl)\0*.zip;*.whl\0\0',
+                        nFilterIndex=1, Flags=0x80000 | 0x200 | 0x1000 | 0x800 | 0x8 | 0x4 | 0x2000000)
+    if not dialog.GetOpenFileNameW(ct.byref(form)):
+        if dialog.CommDlgExtendedError():
+            raise SetupError('文件选择窗口未能打开，请重试或把组件包放到程序旁边再启动。')
+        return ()
+    first, *names = buf[:].split('\0\0', 1)[0].split('\0')
+    return tuple(Path(first) / n for n in names) if names else (Path(first),)
+
+
+def components():
+    return [dict(name=n.split('-')[0], filename=n,
+                 url=mirrors.MIRRORS[0][1] + '/' + n.split('-')[0] + '/')
+            for n in offline.specs()]
+
+
+class Configuration:
+    actions = ('setupStatus', 'setupInstall', 'setupImport', 'setupChoose', 'openGithub')
+
+    def __init__(self, root, source, activate, *, desktop=None):
         self.root = root
         self.activate = activate
         self.lock = RLock()
@@ -81,20 +125,35 @@ class Configuration:
         self.busy = self.failed = False
         self.percent = 100 if self.ready else 0
         self.message = ''
+        self.diagnostics = ()
+        self.pending = {}
+        self.desktop = desktop if desktop is not None else (ROOT.parent if (ROOT / 'python314._pth').is_file() else None)
         if not self.ready:
             if self.engine and self.game:
                 self.message = source.reason
                 self.failed = source.status != 'incompatible'
             elif not self.game:
-                self.message = '没找到游戏，请手动选择游戏文件夹。' + ('' if self.engine else '首次配置需联网下载约 38 MB。')
+                self.message = '没找到游戏，请手动选择游戏文件夹。' + ('' if self.engine else '首次可联网下载约 38 MB，也可导入离线组件。')
             else:
-                self.message = '已找到游戏。首次使用需联网下载约 38 MB 的运行组件，只需一次。'
+                self.message = '已找到游戏。首次可联网下载约 38 MB，或直接导入离线组件。'
+
+        if not self.engine and self.desktop is not None:
+            try:
+                paths = offline.discover(self.desktop)
+            except (OSError, SetupError) as exc:
+                self.failed = True
+                self.message = str(file_error(exc) if isinstance(exc, OSError) else exc)
+            else:
+                if paths:
+                    self._start('auto', paths)
 
     def status(self):
         with self.lock:
             return dict(available=True, engine=self.engine, game=self.game, ready=self.ready,
                         busy=self.busy, progress=self.percent, message=self.message,
-                        failed=self.failed, revision=self.revision, version=VERSION, repository=REPOSITORY)
+                        failed=self.failed, revision=self.revision, version=VERSION, repository=REPOSITORY,
+                        diagnostics=list(self.diagnostics), components=[] if self.engine else components(),
+                        missing=[n for n in offline.specs() if n not in self.pending] if self.pending else [])
 
     def __call__(self, request):
         action = request.get('action')
@@ -104,11 +163,20 @@ class Configuration:
             return {'opened': open_repository()}
         with self.lock:
             if action != 'setupStatus' and not (self.ready or self.busy or self.cancel.is_set()):
-                self.busy, self.failed, self.percent = True, False, 0
-                self.message = '请在弹出的窗口中选择游戏文件夹。' if action == 'setupChoose' else '正在准备运行环境…'
-                self.thread = Thread(target=self._run, args=(action,), name='first-use', daemon=True)
-                self.thread.start()
+                if action != 'setupImport' or not self.engine:
+                    self._start(action)
             return self.status()
+
+    def _start(self, action, paths=()):
+        self.busy, self.failed, self.percent = True, False, 0
+        self.diagnostics = ()
+        self.message = {
+            'setupChoose':'请在弹出的窗口中选择游戏文件夹。',
+            'setupImport':'请选择一个离线组件包，或一个或多个 .whl 文件。',
+            'auto':'发现本地组件，正在自动配置，无需联网。',
+        }.get(action, '正在准备运行环境…')
+        self.thread = Thread(target=self._run, args=(action, paths), name='first-use', daemon=True)
+        self.thread.start()
 
     def _progress(self, percent, message):
         with self.lock:
@@ -117,16 +185,23 @@ class Configuration:
             self.percent = max(self.percent, min(94, int(percent)))
             self.message = message if percent < 100 else '正在检查游戏版本…'
 
-    def _run(self, action):
+    def _run(self, action, paths):
         try:
-            message = self._configure(action)
+            message = self._configure(action, paths)
             failed = False
         except InterruptedError:
             message, failed = '已取消配置。', False
         except SetupError as exc:
             message, failed = str(exc), True
+            with self.lock:
+                self.diagnostics = exc.diagnostics
         except FileExistsError:
             message, failed = '配置目录已存在。请先关闭其他窗口，再重试。已有文件会保留。', True
+        except OSError as exc:
+            problem = file_error(exc)
+            message, failed = str(problem), True
+            with self.lock:
+                self.diagnostics = problem.diagnostics
         except Exception:
             message, failed = '配置未完成，请检查网络和磁盘可用空间后重试。', True
         with self.lock:
@@ -136,7 +211,7 @@ class Configuration:
             if not failed and self.engine:
                 self.percent = 100
 
-    def _configure(self, action):
+    def _configure(self, action, paths):
         if action == 'setupChoose':
             selected = find_game(choose=True)
             if selected is None:
@@ -152,11 +227,26 @@ class Configuration:
                 remember_game(selected)
                 self.game = True
                 if not self.engine:
-                    return '已记住游戏位置。点击一键配置，首次需联网下载约 38 MB。'
+                    return '已记住游戏位置。可联网下载约 38 MB 或导入离线组件。'
         elif not self.engine:
-            install_reader(self.root, self._progress, self.cancel)
+            local = action in ('auto', 'setupImport')
+            if local:
+                paths = paths if action == 'auto' else choose_components()
+                if not paths:
+                    return '未选择文件，可以重新导入或联网配置。'
+                self._progress(1, '正在校验本地组件，无需联网…')
+                checked = offline.collect(paths, self.cancel, automatic=action == 'auto')
+                with self.lock:
+                    self.pending.update(checked)
+                    remaining = len(offline.specs()) - len(self.pending)
+                    if remaining:
+                        return f'已校验 {len(self.pending)} 个组件，还缺 {remaining} 个。可继续导入或联网补齐。'
+            options = dict(supplied=self.pending, offline=local) if self.pending else {}
+            log = install_reader(self.root, self._progress, self.cancel, **options)
             with self.lock:
                 self.engine = True
+                self.pending.clear()
+                self.diagnostics = tuple(log) if isinstance(log, (list,tuple)) else ()
         with self.lock:
             if self.cancel.is_set():
                 raise InterruptedError

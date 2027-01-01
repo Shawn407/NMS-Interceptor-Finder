@@ -141,7 +141,7 @@ class FirstUse(unittest.TestCase):
                     client.close()
             self.assertTrue(post('init')[1]['setup']['available'])
             with patch.object(os,'startfile',create=True) as launch:
-                for action in ('openGithub','setupChoose','setupInstall','setupStatus'):
+                for action in ('openGithub','setupChoose','setupInstall','setupImport','setupStatus'):
                     self.assertEqual(post(action,False)[0],403)
                     self.assertEqual(post(action,path='invalid')[0],400)
                 launch.assert_not_called()

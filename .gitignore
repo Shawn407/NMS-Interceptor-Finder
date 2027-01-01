@@ -49,6 +49,8 @@ pip.ini
 # Build products, downloads, logs and editor settings
 /build/
 /dist/
+offline_pack/
+offline_engine/
 /target/
 /out/
 /runtime/

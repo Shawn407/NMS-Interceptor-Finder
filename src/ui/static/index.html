@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="token" content="__TOKEN__"><title>无人深空拦截机寻找器 v0.2.3</title>
+<meta name="token" content="__TOKEN__"><title>无人深空拦截机寻找器 v0.2.4</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cards.css">
 <link rel="stylesheet" href="/supercharge.css">
 <script defer src="/geometry.js"></script><script defer src="/scene.js"></script><script defer src="/cards.js"></script>
@@ -33,15 +33,51 @@
 </dialog>
 <section id="setupPanel" aria-label="首次配置寻船引擎" hidden>
 <div class="setupInfo">
+<div class="setupLead">
 <strong id="setupTitle"></strong>
+<button id="setupHelp" aria-controls="setupDialog" aria-haspopup="dialog">离线安装说明</button>
+</div>
 <span id="setupMessage" role="status"></span>
 </div>
 <div id="setupMeter" hidden><progress id="setupProgress" max="100" value="0" aria-label="配置进度"></progress><span id="setupPercent"></span></div>
 <div class="setupActions">
 <button id="setupChoose" title="请选择包含 Binaries 和 GAMEDATA 的游戏安装目录">手动选择游戏文件夹</button>
+<button id="setupImport" title="选择离线 ZIP 包，或选择一个或多个 .whl 文件">导入离线组件包</button>
 <button class="primary" id="setupInstall">一键配置寻船引擎</button>
 </div>
 </section>
+<dialog id="setupDialog" aria-labelledby="setupDialogTitle" aria-describedby="setupProblem">
+<div class="cap">
+<h3 id="setupDialogTitle">离线安装说明</h3>
+<button id="setupClose" autofocus>关闭</button>
+</div>
+<p id="setupProblem" hidden></p>
+<div id="setupInstructions">
+<p>有离线组件包？直接导入 ZIP，无需解压。也可以把它放在程序 EXE 旁边或其下的 offline_engine 文件夹，重新打开程序就会自动安装。</p>
+<p>只有 .whl 文件？放在一起导入，可一次多选。缺少的组件可继续导入或联网补齐。</p>
+<div id="setupDownloads">
+<label for="setupComponent">用浏览器下载单个组件</label>
+<div class="setupLinks">
+<select id="setupComponent"></select>
+<button id="setupCopyLink">复制镜像链接</button>
+<button id="setupCopyFile">复制文件名</button>
+</div>
+<small>在浏览器中打开镜像链接，按 Ctrl + F 搜索上方文件名，点击下载。</small>
+</div>
+</div>
+<p id="setupMissing" hidden></p>
+<details id="setupDetails">
+<summary>查看报错详情</summary>
+<pre id="setupReport" tabindex="0"></pre>
+<button id="setupCopyError">复制报错信息</button>
+</details>
+<span id="setupFeedback" role="status"></span>
+<textarea id="setupManualCopy" readonly hidden aria-label="手动复制内容"></textarea>
+<div class="setupActions">
+<button id="setupRetry">重试</button>
+<button id="setupDialogImport" class="primary">导入离线组件包</button>
+</div>
+</dialog>
 <main id="editor">
 <div class="projectBar">
 <button id="newDraft">＋ 新建草稿</button>
