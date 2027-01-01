@@ -1,4 +1,4 @@
-"""Portal encoding and two-stage verification."""
+"""Portal encoding, habitat proof and appearance verification."""
 import re
 from typing import NamedTuple
 
@@ -151,8 +151,6 @@ def _missing(rule,facts):
     def describe(key):
         if key in NAMES:
             return f'{NAMES[key]}（{key}）'
-        if key.startswith('jets.'):
-            return '喷口数（'+key+'）'
         return key
     return Verdict('unknown_evidence',missing=keys,
                    reason='硬条件证据不足 · '+'、'.join(map(describe,keys)))
@@ -205,17 +203,27 @@ def _verify(source,key,base,rule):
         return Verdict('empty',reason=reason,excluded=base.get('excluded'))
     if not re.fullmatch('0x[0-9A-F]{16}',base.get('seed','')):
         raise ValueError('缺少完整的拦截机种子')
-    rows=getattr(getattr(source,'model',None),'rows',None)
-    if match(rule,evidence(base,rows))[0] is False:
-        return Verdict('rejected')
-    full=source.confirm(key)
-    reason=_system_reason(full,strict)
-    if reason:
-        return Verdict('empty',reason=reason)
-    if (full.get('build',source.build)!=source.build or full.get('hasInterceptor',True) is not True or
-            full.get('seed')!=base['seed'] or full.get('valid') is not True or
-            full.get('inhabited') is not True):
-        raise ValueError('二次生成的种子或星系信息不一致')
+    model=getattr(source,'model',None)
+    rows=getattr(model,'catalogue_index',None) or getattr(model,'rows',None)
+    streamed=getattr(provider,'stream_verified',False) is True
+    if streamed:
+        # The CLI has supplied the region and all planets in one checked row.
+        # Appearance comes from the local descriptor reader, without a mesh.
+        if base.get('address')!=key or base.get('build')!=source.build:
+            raise ValueError('星系地址或构建不一致')
+        full=base
+    else:
+        # Retain the partial-record adapter contract for callers that need it.
+        if match(rule,evidence(base,rows))[0] is False:
+            return Verdict('rejected')
+        full=source.confirm(key)
+        reason=_system_reason(full,strict)
+        if reason:
+            return Verdict('empty',reason=reason)
+        if (full.get('build',source.build)!=source.build or full.get('hasInterceptor',True) is not True or
+                full.get('seed')!=base['seed'] or full.get('valid') is not True or
+                full.get('inhabited') is not True):
+            raise ValueError('种子或星系信息不一致')
     route=dict(abandoned=False,uncharted=False) if strict else {}
     if getattr(provider,'previous_version',None):
         fields=('normalCount','starType','anomaly')
@@ -234,16 +242,14 @@ def _verify(source,key,base,rule):
         return Verdict('empty',excluded=excluded)
     if base.get('parts') and full.get('parts')!=base['parts']:
         raise ValueError('复核部件与初次生成不符')
-    emitters=full.get('flightEmitters')
-    if (not isinstance(emitters,list) or not emitters or
-            not all(isinstance(x,str) and x for x in emitters) or
-            not full.get('parts') or not full.get('selections') or not full.get('colours')):
-        incomplete=_missing(rule,evidence(full,rows))
+    facts=evidence(full,rows)
+    if not full.get('parts') or not full.get('selections') or not full.get('colours'):
+        incomplete=_missing(rule,facts)
         if incomplete.missing:
             return incomplete
-        return Verdict('provider_error',reason='缺少飞行喷口、部件或材质证据')
-    jets=len(set(emitters))
-    facts=evidence(dict(full,jetCount=jets),rows)
+        return Verdict('provider_error',reason='缺少部件或材质证据')
+    if streamed and full['parts']!=[s['optionId'] for s in full['selections']]:
+        raise ValueError('部件与描述树路径不一致')
     ok,score=match(rule,facts)
     if ok is False:
         return Verdict('rejected')
@@ -256,7 +262,7 @@ def _verify(source,key,base,rule):
         route.update(biome=targets[code],biomeName=BIOMES[targets[code]],biomes=targets)
     return Verdict('matched',dict(status='离线已核验',portal=code,portals=sorted(targets),planetIndex=int(code[0]),
                 seed=full['seed'],galaxy=getattr(provider,'galaxy',None) or 0,build=source.build,environment=source.identity[-1],
-                jetCount=jets,parts=full['parts'],selections=full['selections'],
+                parts=full['parts'],selections=full['selections'],
                 colours=full['colours'],deepCatalogue=full.get('deepCatalogue') is True,
                 facts=full.get('facts',{}),source=source.identity[0],version=source.identity[2],
                 **reward(rule,facts,score),**route),excluded=excluded)

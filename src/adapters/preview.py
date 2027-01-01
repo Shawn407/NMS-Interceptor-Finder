@@ -82,7 +82,7 @@ def _projected(np, exact):
     return exposed
 
 
-def prepare_geometry(worker, limit=48 << 20):
+def prepare_geometry(worker, limit=96 << 20):
     """Cache only immutable rig data. No colours, texture reads or jet estimates."""
     if getattr(worker, '_finder_geometry', False):
         return
@@ -100,6 +100,8 @@ def prepare_geometry(worker, limit=48 << 20):
         return matrix(transform.unpack(raw))
 
     model._matrix = lambda values: cached(transform.pack(*values))
+    if hasattr(worker, 'emit'):
+        worker.emit.exposed = _projected(worker.emit.np, worker.emit.exposed)
     worker._finder_geometry = True
 
 
@@ -108,8 +110,6 @@ def prepare_model(worker):
     if getattr(worker, '_finder_model', False):
         return
     if hasattr(worker, 'appearance'):
-        prepare_geometry(worker, limit=96 << 20)
-    if hasattr(worker, 'emit'):
-        worker.emit.exposed = _projected(worker.emit.np, worker.emit.exposed)
+        prepare_geometry(worker)
     worker.coating._read_image = _cache_images(worker.coating._read_image)
     worker._finder_model = True

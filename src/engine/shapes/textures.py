@@ -313,6 +313,10 @@ def ship_materials(seed, ship):
     def keep(name):
         up = name.upper()
         return up not in options or lod.sub("", up) in chosen or up in chosen
+    return scene_materials(root, keep)
+
+
+def scene_materials(root, keep):
     out, todo, seen = {"materials": set(), "refs": set()}, [root], set()
     while todo:
         path = todo.pop()

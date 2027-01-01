@@ -59,11 +59,16 @@ def _paint_key(channel):
     return tx.PALETTE_NAMES[tx.PAINT]+'.'+channel
 
 
-@functools.lru_cache(1)
-def _swatches():
-    colours, mode = tx.palettes()[tx.PAINT]
+@functools.lru_cache(8)
+def palette_swatches(index):
+    """Native palette with exactly the index normalisation used by the renderer."""
+    colours, mode = tx.palettes()[index]
     return tuple(tuple(int(x) for x in np.rint(np.clip(colours[tx._norm(mode,i)][:3],0,1)*255))
                  for i in range(len(colours)))
+
+
+def _swatches():
+    return palette_swatches(tx.PAINT)
 
 
 def _binding(layer,channel,index):
@@ -99,21 +104,62 @@ def nodes():
     return result
 
 
-def pick(seed:int):
-    """Resolve actual selected texture options and native paint table entries."""
-    if type(seed) is not int or not 0<=seed<1<<64:
-        raise ValueError('种子超出范围')
-    layers = tx.ship_look(seed,'sentinel')['textures']
-    choices = {_path(v['layer']):v['option'] for v in layers if v['list']==_NAME}
-    table = tx.palette_table(seed)
-    for layer,options in _layers():
-        if choices.get(_path(layer)) not in {x['name'] for x in options}:
-            raise ValueError('未能确认材质选项')
+@functools.lru_cache(1)
+def _sentinel_layers():
+    """Only use the shortcut if every procedural material shares one recipe."""
+    root = tx.ROOTS['sentinel'].upper().replace('.DESCRIPTOR.MBIN', '.SCENE.MBIN')
+    materials = tx.scene_materials(root, lambda name: True)
+    recipes = {tuple(tx.material_lists(m).items()) for m in materials if tx.material_lists(m)}
+    if len(recipes) != 1:
+        return None
+    recipe, = recipes
+    if len(recipe) != 1 or recipe[0][0].lower() != _TEXTURE_LIST:
+        return None
+    return tx.merge([tx.texture_list(_TEXTURE_LIST)] * recipe[0][1], tx.USE_SENTINEL)
+
+
+@functools.lru_cache(1)
+def prepare():
+    """Resolve all material samplers and static bindings before scanning."""
+    recipe = _sentinel_layers()
+    if not recipe:
+        raise ValueError('当前游戏的机身材质清单不匹配')
+    allowed = {}
+    bindings = {}
+    for layer, options in _layers():
+        allowed[_path(layer)] = frozenset(o['name'] for o in options)
         for opt in options:
             channel = _channel(opt)
             if channel:
-                index = int(table[opt['palette']][1][opt['alt']])
-                choices[_paint_key(channel)] = _binding(layer,channel,index)
+                bindings[_paint_key(channel)] = (
+                    opt['alt'], tuple(_binding(layer, channel, i) for i in range(len(_swatches()))))
+    if not bindings:
+        raise ValueError('缺少涂装通道')
+    return recipe, allowed, bindings, tx.palettes()
+
+
+def pick(seed:int, *, verify=False):
+    """Search uses only resident tables. The full traversal is a test oracle."""
+    if type(seed) is not int or not 0<=seed<1<<64:
+        raise ValueError('种子超出范围')
+    recipe, allowed, bindings, palettes = prepare()
+    if verify:
+        layers = tx.ship_look(seed,'sentinel')['textures']
+        choices = {_path(v['layer']):v['option'] for v in layers if v['list']==_NAME}
+        indices = tx.palette_table(seed)[tx.PAINT][1]
+    else:
+        # Five draws per palette, two steps per draw. Duplicate colours only
+        # advance the index. Sentinel uses the first two entries, in order.
+        state = tx._state(seed)
+        for _ in range(tx.PAINT * 10):
+            tx._step(state)
+        indices = tx._palette(palettes, tx.PAINT, state, n=2)[1]
+        choices = {_path(layer['name']): opt['name'] for layer,opt in tx.pick(recipe,seed,None)
+                   if opt is not None}
+    if any(choices.get(path) not in names for path,names in allowed.items()):
+        raise ValueError('未能确认材质选项')
+    for path,(slot,table) in bindings.items():
+        choices[path] = table[indices[slot]]
     return choices
 
 

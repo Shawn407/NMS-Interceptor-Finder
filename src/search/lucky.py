@@ -8,7 +8,8 @@ from threading import RLock
 from time import monotonic
 
 from .sampler import Sampler
-from .verify import verify
+from .verify import verify, scan_targets, BIOMES
+from .sites import sites, requested_shapes
 
 
 class Lucky:
@@ -26,7 +27,8 @@ class Lucky:
         self.report = {}
         self.closed = False
 
-    def start(self):
+    def start(self, shapes=None):
+        chosen=requested_shapes([] if shapes is None else shapes)
         with self.lock:
             if self.closed or not self.source:
                 raise ValueError('本机只读来源不可用，无法开启盲盒')
@@ -35,7 +37,11 @@ class Lucky:
                 raise ValueError('正在寻找，请先取消本次盲盒')
             self.ticket = secrets.token_hex(16)
             self.report = dict(status='running', done=0)
-            self.future = self.executor.submit(self._run, self.ticket)
+            if chosen:
+                self.report.update(shapes=list(chosen),planets=0,scanned=0)
+                self.future = self.executor.submit(self.source.provider.bind(self._filtered), self.ticket, chosen)
+            else:
+                self.future = self.executor.submit(self._run, self.ticket)
             return dict(ticket=self.ticket)
 
     def _require(self, ticket):
@@ -73,6 +79,18 @@ class Lucky:
 
     def _ordered(self,ticket,deadline):
         keys=iter(self._keys())
+        if callable(getattr(self.source.provider,'scan',None)):
+            while self._active(ticket) and monotonic()<deadline:
+                chunk=list(islice(keys,32))
+                if not chunk:
+                    return
+                rows=[]
+                self.source.provider.scan(chunk,lambda i,row:rows.append(row))
+                for key,row in zip(chunk,rows,strict=True):
+                    if not self._active(ticket):
+                        return
+                    yield key,self.source.provider.resolve(row)
+            return
         pending=deque()
         try:
             while True:
@@ -97,6 +115,53 @@ class Lucky:
                     future.cancel()
             if self.probes:
                 self.source.provider.discard()
+
+    def _filtered(self, ticket, shapes):
+        """No finite draw quota. Only resolve the winner's appearance."""
+        reader=self.source.provider
+        try:
+            while self._active(ticket):
+                keys=iter(self._keys())
+                while self._active(ticket) and (chunk:=list(islice(keys,32))):
+                    rows=[]
+                    reader.scan(chunk,lambda i,row:rows.append(row))
+                    for key,base in zip(chunk,rows,strict=True):
+                        with self.lock:
+                            if not self._active(ticket):
+                                return
+                            self.report['done']+=1
+                        if not base['hasInterceptor']:
+                            continue
+                        targets,_,_=scan_targets(key,base['planets'],True)
+                        for code in sorted(targets):
+                            if not self._active(ticket):
+                                return
+                            items,done=sites(reader,code,1,kind='sentinel',shapes=shapes,seed=base['seed'])
+                            if done['planet']['biome']!=targets[code]:
+                                raise ValueError('目标天体生态与星系核验不一致')
+                            with self.lock:
+                                if not self._active(ticket):
+                                    return
+                                self.report['planets']+=1
+                                self.report['scanned']+=done['scanned']
+                                if not done['total']:
+                                    self.report['skipped']=self.report.get('skipped',0)+1
+                            if not items:
+                                continue
+                            rule=dict(must=[],absentGroups=[],exclude=[],prefer=[])
+                            verdict=verify(self.source,key,reader.resolve(base),rule)
+                            if verdict.kind!='matched' or code not in verdict.hit['portals']:
+                                raise ValueError('未能核实目标飞船')
+                            hit=dict(verdict.hit,site=secrets.choice(items),portal=code,
+                                     planetIndex=int(code[0]),biome=targets[code],biomeName=BIOMES[targets[code]])
+                            with self.lock:
+                                if self._active(ticket):
+                                    self.report.update(status='done',hit=hit)
+                            return
+        except Exception:
+            with self.lock:
+                if self._active(ticket):
+                    self.report.update(status='error',error='四联定位中断，请检查配套引擎及本机游戏版本')
 
     def _run(self, ticket):
         rule = dict(must=[], absentGroups=[], exclude=[], prefer=[])

@@ -44,7 +44,7 @@ def load(root,executable):
             return {}
         # The desktop service is already reading the launcher's control pipe.
         # Inheriting that busy handle can stall a Windows child until shutdown.
-        proc=subprocess.run([executable,'-I','-B','-X','utf8',str(Path(__file__).resolve())],
+        proc=subprocess.run([executable,'-s','-B','-X','utf8',str(Path(__file__).resolve())],
                             cwd=root,env=dict(os.environ,NMS_GAME_DIR=str(game)),
                             stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),timeout=8,check=True)

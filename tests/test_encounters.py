@@ -120,7 +120,7 @@ class Encounters(unittest.TestCase):
         hit=self.locate(3)
         self.assertEqual(hit['biome'],'Lush')
         self.assertEqual(hit['portals'],[portal(self.key,3)])
-        self.assertEqual(hit['jetCount'],1)
+        self.assertNotIn('jetCount',hit)
 
     def test_missing_proof_cannot_be_shown_as_an_encounter(self):
         for biome,level in [('Unrecognized','Mid'),('Lush',None),('Lush','Unrecognized')]:
@@ -135,7 +135,7 @@ class Encounters(unittest.TestCase):
         from scripts.verify_local import _segment
         self.provider.worlds=[('Lush','Mid',True)]
         keys=[(1,2,3,i) for i in (14,27,32)]
-        rules=[(str(i),dict(blank()['filter'],must=['jets.'+str(i)])) for i in (1,2,3,4)]
+        rules=[(str(i),dict(blank()['filter'],must=['M='+str(i)])) for i in (1,2,3,4)]
         with redirect_stdout(StringIO()):
             total,rows=_segment(self.source,keys,rules)
         self.assertEqual(total,dict(base=3,valid=3,confirm=3))

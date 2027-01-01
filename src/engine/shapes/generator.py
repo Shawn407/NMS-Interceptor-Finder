@@ -7,7 +7,8 @@ M64 = (1 << 64) - 1
 MWC_MULT = 0x5A76F899
 
 _SC = "models/common/spacecraft/"
-ROOTS = {"sentinel": _SC + "sentinelship/sentinelship_proc.descriptor.mbin"}
+ROOTS = {"sentinel": _SC + "sentinelship/sentinelship_proc.descriptor.mbin",
+         "living": _SC + "s-class/bioparts/bioship_proc.descriptor.mbin"}
 
 
 def mix64(v):
@@ -71,7 +72,7 @@ def _list_size(groups, gamedata):
     return sum(_opt_size(o, gamedata) for g in groups for o in g["opts"])
 
 
-def _select(groups, seed, out, seen, gamedata, depth=0, trace=None, pos=0):
+def _select(groups, seed, out, seen, gamedata, depth=0, trace=None, pos=0, selections=None, prefix=""):
     # pos (trace only): options before this list in full-tree pre-order; nms.center
     # labels each option "<Name>_<1-based pre-order index>".
     rng = MWC(seed)
@@ -94,13 +95,18 @@ def _select(groups, seed, out, seen, gamedata, depth=0, trace=None, pos=0):
         if sid not in seen:
             seen.add(sid)
             out.append((g["type"], sid))
+        child_prefix = ""
+        if selections is not None:
+            path = prefix + g["type"]
+            selections.append({"path": path, "optionId": opt["id"]})
+            child_prefix = path + "/" + opt["id"] + "/"
         child_pos = 0
         if trace is not None:
             child_pos = start + sum(_opt_size(o, gamedata) for o in g["opts"][:j]) + 1
             trace.append((depth, g["type"], opt["id"], [o["id"] for o in g["opts"] if o is not opt],
                           f"{opt['name']}_{child_pos}"))
         for kid in opt["kids"]:
-            _select(kid, rng.child_seed(), out, seen, gamedata, depth + 1, trace, child_pos)
+            _select(kid, rng.child_seed(), out, seen, gamedata, depth + 1, trace, child_pos, selections, child_prefix)
             if trace is not None:
                 child_pos += _list_size(kid, gamedata)
         for ref in opt["refs"]:
@@ -108,10 +114,17 @@ def _select(groups, seed, out, seen, gamedata, depth=0, trace=None, pos=0):
             path = ref_to_descriptor(ref, gamedata)
             if path:
                 sub = load_descriptor(path, gamedata)
-                _select(sub, child, out, seen, gamedata, depth + 1, trace, child_pos)
+                _select(sub, child, out, seen, gamedata, depth + 1, trace, child_pos, selections, child_prefix)
                 if trace is not None:
                     child_pos += _list_size(sub, gamedata)
     return out
+
+
+def describe(root, seed):
+    """Collect both evidence views from one walk of the preloaded descriptor."""
+    selections = []
+    chosen = _select(root, parse_seed(seed), [], set(), None, selections=selections)
+    return dict(parts=[pid for _, pid in chosen], selections=selections, deepCatalogue=True)
 
 
 def explain(seed, ship="sentinel", gamedata=None):

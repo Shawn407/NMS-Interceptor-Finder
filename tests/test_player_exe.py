@@ -119,6 +119,8 @@ def desktop_check(*, package=None, open_link=False):
         exe, runtime = extract(archive, root / '完整解压')
         profile = root / 'profile'
         env = environment(Path(os.environ['LOCALAPPDATA']), Path(os.environ['APPDATA']), profile, data, False)
+        if os.environ.get('NMS_ENGINE_DIR'):
+            env['NMS_ENGINE_DIR'] = os.environ['NMS_ENGINE_DIR']
         if os.environ.get('NMS_GAME_DIR'):
             env['NMS_GAME_DIR'] = os.environ['NMS_GAME_DIR']
         with sync_playwright() as pw:

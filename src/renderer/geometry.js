@@ -17,6 +17,8 @@ function nativeBatch(b){
   const positions=meshArray(b.positions,Float32Array)
   const indices=meshArray(b.indices,Uint32Array)
   const colors=meshArray(b.colors,Uint8Array)
+  const alpha=b.alpha===undefined?null:meshArray(b.alpha,Uint8Array)
+  if(alpha&&alpha.length*3!==positions.length)throw Error('模型的透明度与顶点数量不匹配')
   if(positions.length%3 || indices.length%3 || colors.length!==positions.length)
     throw Error('模型的顶点、颜色或三角面数量不匹配')
   for(let i=0;i<positions.length;i++)
@@ -24,7 +26,7 @@ function nativeBatch(b){
   for(let i=0;i<indices.length;i++)
     if(indices[i]*3>=positions.length)throw Error('模型面索引超出范围')
   const {path,material,glow,channels,emitter}=b
-  return {path,material,glow,channels,emitter,positions,indices,colors}
+  return {path,material,glow,channels,emitter,positions,indices,colors,alpha}
 }
 
 // Triangulate each convex schematic face once, reusing the indexed rasterizer.

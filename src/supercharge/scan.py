@@ -1,5 +1,6 @@
 """One volatile locator ticket. No storage, search budget or player data."""
-from collections import deque
+from collections import Counter
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from secrets import token_hex
@@ -7,7 +8,6 @@ from threading import Lock
 from time import monotonic
 
 from .geometry import SHAPES, result
-from .locator import candidate_limit
 if __package__.startswith('src.'):
     from ..adapters.region import galaxy_index
     from ..search.verify import parse, portal
@@ -43,13 +43,12 @@ class _Scan:
 
 
 class Locator:
-    """One bounded dispatcher over existing private worker leases.
+    """Stream one checked planet at a time from the external calculator.
 
     Portal checks share the last confirmation briefly, so entering a code and
     immediately pressing Start only pay once. Every scan still regenerates
     the selected planet and compares the ship seed under the build guard.
     """
-    BATCH=32
 
     def __init__(self,provider,lookup):
         self.provider=provider
@@ -120,17 +119,46 @@ class Locator:
                     return
                 scan.hit=hit
                 scan.state='preparing'
-            params,cells=self.provider.candidates(*parse(scan.portal),scan.galaxy)
-            if int(params['craft'],16)!=int(hit['seed'],16):
-                raise ValueError('定位与门码核验的飞船不一致，请重新核验')
-            if len(cells)>candidate_limit(params) or len({c[3] for c in cells})!=len(cells):
-                raise ValueError('候选网格异常，已停止定位')
-            with self.lock:
-                if scan.ended:
+            seen=set()
+            tally=Counter()
+            def accept(message):
+                event=message['event']
+                if event=='started':
                     return
-                scan.total=len(cells)
-                scan.state='running'
-            self._batches(scan,params,cells)
+                with self.lock:
+                    if scan.ended:
+                        raise InterruptedError
+                    if event in ('progress','done'):
+                        planet=message['planet']
+                        if (planet['seed']!=hit['seed'] or planet['index']!=hit['planetIndex']
+                                or planet['biome']!=hit['biome'] or planet['dissonant'] is not True
+                                or planet['buildingLevel']!=hit['buildingLevels'][scan.portal]):
+                            raise ValueError('定位与门码核验的星球或飞船不一致，请重新核验')
+                        total=message['total']
+                        if (type(total) is not int or not 0<=total<=40000
+                                or (scan.state=='running' and total!=scan.total)
+                                or message['scanned']!=scan.scanned or scan.scanned>total
+                                or message['counts']!={k:tally[k] for k in (*SHAPES,'other')}):
+                            raise ValueError('引擎定位进度或分类不一致')
+                        scan.total=total
+                        scan.state='running'
+                        return
+                    key=message['siteSeed']
+                    if (event!='item' or message['seed']!=hit['seed'] or key in seen
+                            or not re.fullmatch('[0-9A-F]{16}',key) or scan.scanned>=scan.total):
+                        raise ValueError('候选站点重复或无效')
+                    seen.add(key)
+                    item=result(message)
+                    shape=item['type'] if item else 'other'
+                    if shape!=message['shape']:
+                        raise ValueError('候选槽位与分类不一致')
+                    tally[shape]+=1
+                    if item:
+                        scan.counts[shape]+=1
+                        scan.items.append(item)
+                    scan.scanned+=1
+            done=self.provider.locate(scan.portal,scan.galaxy,accept)
+            accept(done)
             with self.lock:
                 if not scan.ended:
                     if scan.scanned!=scan.total:
@@ -141,39 +169,6 @@ class Locator:
                 if not scan.ended:
                     reason=str(exc) if isinstance(exc,ValueError) else '本机定位计算中断，请核对游戏版本后重试'
                     scan.finish('failed',reason)
-
-    def _batches(self,scan,params,cells):
-        # Leave one worker for search/confirmation when capacity permits.
-        n=self.provider.parallelism
-        width=n-1 if n>2 else n
-        batches=iter(cells[i:i+self.BATCH] for i in range(0,len(cells),self.BATCH))
-        pending=deque()
-        with ThreadPoolExecutor(width,thread_name_prefix='site-batch') as workers:
-            while True:
-                with self.lock:
-                    if scan.ended:
-                        return
-                    while len(pending)<width:
-                        chunk=next(batches,None)
-                        if chunk is None:
-                            break
-                        query=self.provider.bind(self.provider.predict)
-                        pending.append((chunk,workers.submit(query,params,chunk)))
-                if not pending:
-                    return
-                # Publish in grid order regardless of which process answers first.
-                chunk,future=pending.popleft()
-                rows=future.result()
-                if [p['key'] for p in rows]!=[c[3] for c in chunk]:
-                    raise ValueError('候选站点缺失或顺序不符')
-                hits=[item for p in rows if (item:=result(p))]
-                with self.lock:
-                    if scan.ended:
-                        return
-                    for item in hits:
-                        scan.counts[item['type']]+=1
-                    scan.items.extend(hits)
-                    scan.scanned+=len(chunk)
 
     def stop(self):
         with self.lock:

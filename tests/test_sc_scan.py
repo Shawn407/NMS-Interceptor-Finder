@@ -2,10 +2,14 @@
 from itertools import combinations, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event, Lock
+from threading import Event
+from io import BytesIO
+import json
 from time import monotonic, sleep
 import unittest
 
+from src.adapters.cli import Connection
+from src.adapters.pool import Pool
 from src.main import serve
 from src.supercharge.geometry import SHAPES, classify, result
 from src.supercharge.scan import Locator
@@ -111,28 +115,85 @@ class Shapes(unittest.TestCase):
                     result(item|changes)
 
 
-class Batches:
-    parallelism=3
-    def __init__(self):
-        self.hold=Event()
-        self.joined=Event()
-        self.guard=Lock()
-        self.active=0
-    def bind(self,fn):
-        return fn
-    def discard(self):
-        pass
-    def candidates(self,key,body,galaxy):
-        self.grid_galaxy=galaxy
-        return dict(craft='0x0123456789ABCDEF'),[[i,0,0,format(i,'016x'),520] for i in range(1,145)]
-    def predict(self,params,cells):
-        with self.guard:
-            self.active+=1
-            if self.active>=2:
-                self.joined.set()
-        self.hold.wait(4)
-        return [dict(lat=0,lon=i,rank='S',initial=[[1,1],[2,1],[1,2],[2,2]],
-                     final=[[1,1],[2,1],[1,2],[2,2]],key=key) for i,_,_,key,_ in cells]
+SEED='0x0123456789ABCDEF'
+
+
+def checked(code,galaxy):
+    return dict(portal=code,galaxy=galaxy,seed=SEED,planetIndex=int(code[0]),
+                biome='Lush',buildingLevels={code:'Full'})
+
+
+def point(n):
+    slots=[[1,1],[2,1],[1,2],[2,2]]
+    return dict(event='item',ordinal=n,siteSeed=f'{n:016X}',seed=SEED,lat=0,lon=n,
+                rank='S',initial=slots,final=slots,shape='square')
+
+
+def records(job,items=None):
+    """Fixture events for exercising the real NDJSON client without a game install."""
+    points=[point(1)] if items is None else items
+    planet=dict(seed=SEED,index=int(job['portal'][0]),biome='Lush',dissonant=True,buildingLevel='Full')
+    counts=dict.fromkeys((*SHAPES,'other'),0)
+    started=dict(event='started',kind='sentinel',dimension=job['dimension'],
+                 portal=job['portal'],load=job['load'],threads=3)
+    progress=dict(event='progress',scanned=0,total=len(points),counts=counts.copy(),planet=planet)
+    for row in points:
+        counts[row['shape']]+=1
+    done=dict(progress,event='done',cancelled=False,scanned=len(points),counts=counts)
+    return [started,progress,*points,done]
+
+
+class Replay(Connection):
+    """Replace only the pipe endpoints. Keep framing, identity and ordinal checks."""
+    def __init__(self,respond):
+        super().__init__(None)
+        self.respond=respond
+        self.requests=[]
+        self.interruptions=[]
+
+    def execute(self,owner,epoch,request,consume):
+        self.stdin=BytesIO()
+        self.stdout=self
+        self.responses=None
+        return self._stream(self,dict(request,load=self.mode),epoch,consume)
+
+    def readline(self,limit):
+        if self.responses is None:
+            job=json.loads(self.stdin.getvalue())
+            self.requests.append(job)
+            self.responses=iter(self.respond(job))
+        msg=next(self.responses,None)
+        if msg is None:
+            return b''
+        line=json.dumps({'id':self.requests[-1]['id'],**msg}).encode()+b'\n'
+        return line[:limit]
+
+    def interrupt(self,owner,retire=True):
+        self.interruptions.append(owner)
+
+
+def session(test,respond=records,lookup=checked):
+    wire=Replay(respond)
+    pool=Pool(None,model=None,connection=wire)
+    test.addCleanup(pool.close)
+    scan=Locator(pool.client('sites'),lookup)
+    test.addCleanup(scan.close)
+    return scan,wire
+
+
+def finish(scan,code=LUSH,galaxy=0):
+    ticket=scan(dict(action='scStart',portal=code,galaxy=galaxy))['ticket']
+    return wait(lambda:scan(dict(action='scStatus',ticket=ticket)),3)
+
+
+def system_rows(job,status='empty',**world):
+    planets=[]
+    if status=='empty':
+        planets=[dict(dict(index=1,biome='Lush',dissonant=False,buildingLevel='Full'),**world)]
+    yield dict(event='started',dimension=job['dimension'],load=job['load'],threads=2,total=1)
+    yield dict(event='item',ordinal=1,input=job['portals'][0],status=status,normalCount=516,
+               starType=0,anomaly=0,planets=planets,seed=None,portals=[])
+    yield dict(event='done',scanned=1,total=1,cancelled=False)
 
 
 class Session(unittest.TestCase):
@@ -147,14 +208,11 @@ class Session(unittest.TestCase):
             self.assertTrue(reason(1022,507,4,flag,65,locator=True))
 
     def test_dimension_boundaries_cache_and_grid(self):
-        source=Batches()
-        source.hold.set()
         calls=[]
         def lookup(code,galaxy):
             calls.append(galaxy)
-            return dict(portal=code,galaxy=galaxy,seed='0x0123456789ABCDEF')
-        scan=Locator(source,lookup)
-        self.addCleanup(scan.close)
+            return checked(code,galaxy)
+        scan,wire=session(self,lookup=lookup)
         request=dict(action='scCheck',portal=L3)
         self.assertEqual(scan(request)['galaxy'],0)
         for i in (0,9,9,255,255,0):
@@ -164,142 +222,104 @@ class Session(unittest.TestCase):
             for bad in (-1,256,False,None,'9',0.0,[]):
                 with self.assertRaises(ValueError):
                     scan(dict(request,action=verb,galaxy=bad))
-        start=scan(dict(request,action='scStart',galaxy=9))
-        result=wait(lambda:scan(dict(action='scStatus',ticket=start['ticket'])))
-        self.assertEqual((result['state'],result['galaxy'],result['hit']['galaxy']),('done',9,9))
-        self.assertEqual(source.grid_galaxy,9)
+        self.assertEqual(wire.requests,[])
+        for i in (0,9,255):
+            data=finish(scan,L3,i)
+            self.assertEqual((data['state'],data['galaxy'],data['hit']['galaxy']),('done',i,i))
+        self.assertEqual([q['dimension'] for q in wire.requests],[1,10,256])
 
     def test_region_and_recheck_are_scoped_to_dimension(self):
-        from src.adapters.pool import Pool
-        from tests.test_pool import Worker
-        class GalaxyWorker(Worker):
-            mismatch=False
-            def request(self,op,**kw):
-                row=super().request(op,**kw)
-                if op in ('scan','recheck'):
-                    row['galaxy']=kw['galaxy']+int(self.mismatch)
-                return row
-        pool=Pool(None,count=1,factory=GalaxyWorker)
+        wire=Replay(system_rows)
+        pool=Pool(None,model=None,connection=wire)
         self.addCleanup(pool.close)
-        k=(1,2,3,1)
+        key=(1,2,3,1)
         for i in (0,9,0,255,9):
             src=pool.locator_source(None,i)
-            self.assertEqual(src.base(k)['galaxy'],i)
-            self.assertEqual(src.confirm(k)['galaxy'],i)
-        self.assertEqual(pool.fleet.map.calls['map'],3)
-        GalaxyWorker.mismatch=True
-        with self.assertRaises(ValueError):
-            src.confirm(k)
+            self.assertEqual(src.base(key)['galaxy'],i)
+            self.assertEqual(src.confirm(key)['galaxy'],i)
+            for q in wire.requests[-2:]:
+                self.assertEqual((q['dimension'],q['manual'],q['op']),(i+1,True,'scan-sentinel'))
+        def wrong(job):
+            yield from system_rows(dict(job,dimension=job['dimension']+1))
+        wire.respond=wrong
+        with self.assertRaisesRegex(RuntimeError,'维度'):
+            src.confirm(key)
 
     def test_offline_and_strict_api(self):
         with TemporaryDirectory() as root, serve(lambda url:None,Path(root)) as app:
             run=app.dispatch
             self.assertFalse(run(dict(action='capabilities'))['scReady'])
             for action in ('scCheck','scStart','scStatus','scCancel'):
-                with self.assertRaisesRegex(ValueError,'只读|离线'):
+                with self.assertRaisesRegex(ValueError,'只读|离线|引擎'):
                     run(dict(action=action,portal=L3))
             self.assertFalse(list(Path(root).rglob('*.sqlite')))
 
     def test_uncertain_systems_and_wrong_body_do_not_reach_grid(self):
         from src.search.projects import locate
-        from tests.test_pool import Worker
-        from src.adapters.pool import Pool
-
-        class Worlds(Worker):
-            world={}
-            sys={}
-            def request(self,op,**kw):
-                row=super().request(op,**kw)
-                if op in ('scan','recheck'):
-                    row.update(self.sys)
-                    row['planets'][0].update(self.world)
-                return row
-
-        provider=Pool(None,count=1,factory=Worlds)
-        self.addCleanup(provider.close)
-        source=provider.source('sites',None)
-        scan=Locator(source.provider,lambda code,galaxy:locate(source,code,specified=True))
-        self.addCleanup(scan.close)
-        for system,world,why in [
-                ({'abandoned':True,'hasInterceptor':False,'seed':None},{},'废弃'),
-                ({'uncharted':True,'inhabited':False,'hasInterceptor':False,'seed':None},{},'无人'),
-                ({},{'dissonant':False},'不是不谐'),
-                *[({},dict(biome=k,buildingLevel=k),v) for k,v in
-                  [('Weird','奇异'),('Dead','死寂'),('Waterworld','水世界'),('GasGiant','气态巨行星')]]]:
-            Worlds.sys,Worlds.world=system,world
-            ticket=scan(dict(action='scStart',portal='100100000000'))['ticket']
-            data=wait(lambda:scan(dict(action='scStatus',ticket=ticket)))
-            self.assertEqual(data['state'],'failed')
-            self.assertIn(why,data['reason'])
-            self.assertEqual((data['items'],data['scanned'],data['total']),([],0,0))
-        self.assertEqual(provider.fleet.workers[0].calls['siteGrid'],0)
-
-    def test_one_system_worker_uses_idle_map_only_for_small_batches(self):
-        from concurrent.futures import ThreadPoolExecutor
-        from unittest.mock import patch
-        from src.adapters.pool import Pool
-        from threading import Barrier
-        barrier=Barrier(2,timeout=2)
-        class Helper:
-            def __init__(self,role):
-                self.role=role
-            def request(self,op,**kw):
-                if op=='siteGrid':
-                    self_test.assertEqual(self.role,'system')
-                    return dict(params={},cells=[],galaxy=kw['galaxy'])
-                if kw['cells']:
-                    barrier.wait()
-                return dict(points=self.role)
-            def close(self):
-                pass
-        self_test=self
-        pool=Pool(None,count=1,factory=Helper)
+        wire=Replay(system_rows)
+        pool=Pool(None,model=None,connection=wire)
         self.addCleanup(pool.close)
-        with patch('os.process_cpu_count',return_value=6,create=True):
-            client=pool.client('sites')
-            self.assertEqual(client.parallelism,2)
-        self.assertEqual(pool.client('jobs').parallelism,1)
-        client.candidates((0,0,0,1),1)
-        with ThreadPoolExecutor(2) as threads:
-            roles=list(threads.map(lambda i:client.predict({},[i]),(1,2)))
-        self.assertCountEqual(roles,['map','system'])
-        with pool.fleet.map_lock:
-            self.assertEqual(client.predict({},[]),'system')
-        self.assertEqual(len(pool.fleet.workers),1)
+        def lookup(code,galaxy):
+            return locate(pool.locator_source(None,galaxy),code,specified=True)
+        scan=Locator(pool.client('sites'),lookup)
+        self.addCleanup(scan.close)
+        for status,world,why in [
+                ('abandoned',{},'废弃'),('uncharted',{},'无人'),
+                ('empty',{'dissonant':False},'不是不谐'),
+                *[('empty',dict(biome=k,dissonant=True,buildingLevel=k),v) for k,v in
+                  [('Weird','奇异'),('Dead','死寂'),('Waterworld','水世界'),('GasGiant','气态巨行星')]]]:
+            with self.subTest(status=status,world=world):
+                wire.respond=lambda job:system_rows(job,status,**world)
+                data=finish(scan,'100100000000')
+                self.assertEqual(data['state'],'failed')
+                self.assertIn(why,data['reason'])
+                self.assertEqual((data['items'],data['scanned'],data['total']),([],0,0))
+        self.assertEqual({q['op'] for q in wire.requests},{'scan-sentinel'})
+
+    def test_locator_uses_one_request_with_selected_load_for_all_sites(self):
+        scan,wire=session(self,lambda job:records(job,[point(i) for i in range(1,145)]))
+        for mode in ('balanced','low','max'):
+            scan.provider.pool.set_load(mode)
+            data=finish(scan,L3)
+            self.assertEqual((data['state'],data['total'],data['scanned']),('done',144,144))
+            sent={k:v for k,v in wire.requests[-1].items() if k!='id'}
+            self.assertEqual(sent,dict(op='locate',dimension=1,portal=L3,load=mode,protocol=1,kind='sentinel'))
+        self.assertEqual(len(wire.requests),3)
 
     def test_error_does_not_report_partial_batch_as_complete(self):
-        source=Batches()
-        source.predict=lambda params,chunk:[]
-        scan=Locator(source,lambda code,galaxy:dict(seed='0123456789abcdef',portal=code,galaxy=galaxy))
-        self.addCleanup(scan.close)
-        ticket=scan(dict(action='scStart',portal=LUSH))['ticket']
-        data=wait(lambda:scan(dict(action='scStatus',ticket=ticket)))
-        self.assertEqual(data['state'],'failed')
-        self.assertEqual(data['scanned'],0)
-        self.assertIn('缺失',data['reason'])
+        scan,_=session(self,lambda job:records(job,[point(1),point(2)])[:3])
+        data=finish(scan)
+        self.assertEqual((data['state'],data['scanned'],data['total']),('failed',1,2))
+        self.assertTrue(data['reason'])
 
     def test_cancel_restart_stale_responses_and_no_parameter_injection(self):
-        source=Batches()
-        def check(code,galaxy):
-            return dict(portal=code,galaxy=galaxy,seed='0x0123456789ABCDEF')
-        scan=Locator(source,check)
-        self.addCleanup(scan.close)
-        self.addCleanup(source.hold.set)
+        hold,joined=Event(),Event()
+        def respond(job):
+            rows=records(job,[point(i) for i in range(1,145)])
+            yield from rows[:3]
+            joined.set()
+            hold.wait(4)
+            yield from rows[3:]
+        scan,wire=session(self,respond)
+        self.addCleanup(hold.set)
         for payload in (dict(action='scStart',portal=L3,cells=[]),dict(action='scPredict'),
                         dict(action='scStart',portal=[]),dict(action='scStart',portal='XX')):
             with self.assertRaises(ValueError):
                 scan(payload)
         start=lambda:scan(dict(action='scStart',portal=L3))
         a=start()['ticket']
-        self.assertTrue(source.joined.wait(2))
+        self.assertTrue(joined.wait(2))
         with self.assertRaises(ValueError):
             start()
-        self.assertEqual(scan(dict(action='scCancel',ticket=a))['state'],'cancelled')
+        cancelled=scan(dict(action='scCancel',ticket=a))
+        self.assertEqual((cancelled['state'],cancelled['scanned']),('cancelled',1))
+        self.assertEqual(wire.interruptions,[scan.provider])
         b=start()['ticket']
         self.assertNotEqual(a,b)
-        source.hold.set()
-        with self.assertRaises(ValueError):
-            scan(dict(action='scCancel',ticket=a))
+        hold.set()
+        for action in ('scCancel','scStatus'):
+            with self.assertRaises(ValueError):
+                scan(dict(action=action,ticket=a))
         status=wait(lambda:scan(dict(action='scStatus',ticket=b)))
         self.assertEqual(status['state'],'done',status['reason'])
         self.assertEqual(status['counts'],dict(square=144,T=0,L=0,Z=0,I=0,trio=0))
@@ -339,7 +359,7 @@ def field_check(run):
 
 
 # Native regression observations for this build, independent of field verification.
-# Index is zero-based here and in the protocol. The player selects index + 1.
+# UI requests use zero-based indices. The CLI and player use index + 1.
 DESTINATIONS = (
     (0,'207A0292EFB6','冰冻',1,35,(0,0,6,0,0,1)),
     (0,'10790292EFB6','繁茂',3,1761,(0,1,0,0,0,355)),

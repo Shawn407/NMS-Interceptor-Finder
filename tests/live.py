@@ -6,11 +6,28 @@ from unittest import SkipTest
 from src.adapters.private import installed_source
 
 
+def release_packages():
+    """Prefer the versioned release over an older playtest with the same filename."""
+    from scripts.package import ROOT, VERSION, ARCHIVE
+    from src.adapters.offline import PACK_NAME, VERSION as engine_version
+    app = ROOT / 'dist'
+    engine = ROOT.parent / 'NMS-Engine-CLI' / 'dist'
+
+    def select(key, base, folder, filename):
+        if override := os.environ.get(key):
+            return Path(override).absolute()
+        staged = base / folder / filename
+        return staged if staged.is_file() else base / filename
+
+    return (select('NMS_APP_PACK', app, f'v{VERSION}', ARCHIVE),
+            select('NMS_ENGINE_PACK', engine, f'Release-v{engine_version}', PACK_NAME))
+
+
 def engine_root():
-    profile = os.environ.get("LOCALAPPDATA")
-    if not profile or not Path(profile).is_absolute():
-        raise SkipTest("需要 Windows 本机应用数据目录")
-    return Path(profile) / "NMS-Interceptor-Finder-Engine"
+    from src.adapters.bootstrap import engine_root as location
+    if not os.environ.get('NMS_ENGINE_DIR') and not Path(os.environ.get('LOCALAPPDATA', '')).is_absolute():
+        raise SkipTest('没有可用的引擎安装目录')
+    return location()
 
 
 def _close(source):

@@ -2,7 +2,8 @@
 
     python -B -X utf8 -m tests.test_exe
 
-Requires the local engine, Playwright, psutil and the packaged EXE.
+Requires a verified CLI installation (or NMS_ENGINE_DIR), Playwright, psutil
+and the packaged EXE.
 """
 from collections import Counter
 from contextlib import suppress
@@ -68,25 +69,33 @@ class Family:
         self.seen = {self.service: 'service'}
 
     def active(self):
-        # The private virtualenv launcher may itself spawn a Python process.
-        # Observe both. Only count direct map/system launchers as distinct workers.
         for p in self.service.children(recursive=True):
             if p not in self.seen:
                 with suppress(self.ps.NoSuchProcess):
                     if p.name().lower() == 'conhost.exe':
                         continue
                     args = p.cmdline()
-                    role = args[-1] if args and args[-1] in ('map', 'system', 'model') else 'other'
+                    role = 'other'
+                    if p.ppid() == self.service.pid:
+                        if p.name().lower() == 'nms-engine-cli.exe' and args[1:] == ['serve']:
+                            role = 'engine'
+                        elif Path(p.exe()) == Path(self.service.exe()) and any('worker.main()' in a for a in args):
+                            role = 'model'
                     self.seen[p] = role
         return {p: role for p, role in self.seen.items() if p.is_running()}
+
+    def engine(self):
+        live = self.active()
+        roles = Counter(live.values())
+        assert roles == dict(service=1, model=1, engine=1), roles
+        return next(p for p, role in live.items() if role == 'engine')
 
     def stats(self):
         cpu = rss = 0
         roles = Counter()
         for p, role in self.active().items():
             with suppress(self.ps.NoSuchProcess):
-                if p.ppid() == self.service.pid:
-                    roles[role] += 1
+                roles[role] += 1
                 times = p.cpu_times()
                 cpu += times.user + times.system
                 rss += p.memory_info().rss
@@ -97,10 +106,9 @@ class Family:
         def probe():
             live = self.active()
             assert self.service in live
-            return live if all(role in ('service', 'model') for role in live.values()) else None
-        remaining = wait(probe, 10, label + ' still has active query workers')
-        assert 'model' in remaining.values()
-        print(label, 'workers released in', round(monotonic() - start, 3), 's', flush=True)
+            return Counter(live.values()) == dict(service=1, model=1)
+        wait(probe, 10, label + ' did not release the CLI')
+        print(label, 'CLI released in', round(monotonic() - start, 3), 's', flush=True)
 
     def shutdown(self):
         self.active()
@@ -154,10 +162,15 @@ def attach(pw, profile, family):
 def lucky_check(page, data, family):
     page.click('#searchTab')
     until(page, "!document.querySelector('.searchBody').inert && !$('lucky').disabled", 40)
+    assert page.input_value('#engineLoad') == 'balanced'
+    for mode in ('low', 'max', 'balanced'):
+        page.select_option('#engineLoad', mode)
+        until(page, f"!$('engineLoad').disabled && init.source.load==='{mode}'")
+        assert page.evaluate("api('capabilities').then(x=>x.load)") == mode
     results = []
     for i in range(10):
         results.append(_lucky(page, '#luckyAgain' if i else '#lucky'))
-        family.active()
+        family.engine()
         until(page, """(()=>{
             const icons=[...document.querySelectorAll('#shipArchive .glyphs img')]
             return icons.length>=12 && icons.every(img=>img.complete&&img.naturalWidth>0)
@@ -187,13 +200,20 @@ def scan(page, family, n):
     before = counts()
     roles, start_cpu, memory = family.stats()
     print(n, 'active projects, workers', roles, flush=True)
-    assert roles.get('system', 0) >= 2 and roles.get('map', 0) >= 1, roles
+    engine = family.engine()
     start = monotonic()
-    for _ in range(10):
+    # All projects share one ordered pipe. A large active batch can take
+    # longer than a polling window, so wait for every queue to advance.
+    while True:
         page.wait_for_timeout(800)
-        _, cpu, rss = family.stats()
+        roles, cpu, rss = family.stats()
+        assert family.engine() == engine, roles
         memory = max(memory, rss)
-    after = counts()
+        after = counts()
+        elapsed = monotonic() - start
+        if elapsed >= 8 and all(b > a for a, b in zip(before, after)):
+            break
+        assert elapsed < 90, (before, after)
     elapsed = monotonic() - start
     speed = (sum(after) - sum(before)) / elapsed
     assert all(b > a for a, b in zip(before, after)), (before, after)
@@ -201,11 +221,20 @@ def scan(page, family, n):
           round((cpu - start_cpu) * 100 / elapsed / os.cpu_count(), 2),
           'RSS MiB peak', round(memory, 1), flush=True)
 
+
+def accept_lock(page):
+    until(page, "$('zeroRules').open || activeCount()>0", 30)
+    if page.locator('#zeroRules').is_visible():
+        page.click('#lockDraw')
+
+
 def controls_check(page, family, data):
     def control(button):
         page.click(f'#jobControls [data-action={button}]')
     def run():
+        page.select_option('#first', 'none')
         page.click('#modes [value=continuous]')
+        accept_lock(page)
         until(page, "currentJob.status==='running' && !starting && currentJob.done>0", 60)
 
     run()
@@ -216,12 +245,12 @@ def controls_check(page, family, data):
     family.idle('pause')
     control('resume')
     until(page, f"currentJob.status==='running' && currentJob.done>{count}", 60)
-    family.active()
+    family.engine()
     control('stop')
     until(page, "currentJob.status==='stopped'")
     family.idle('stop')
     run()
-    family.active()
+    family.engine()
     page.click('#projectsTab')
     page.click('#saved .projectItem button.stop')
     page.click('#confirmBox [value=ok]')
@@ -246,14 +275,16 @@ def eight_check(page, family, data):
         item.check()
     page.select_option('#batchMode', 'continuous')
     page.click('#launchTasks')
+    accept_lock(page)
     scan(page, family, 8)
     assert len(list(data.glob('projects/*/state.sqlite'))) == 8
 
 
-def desktop_check():
+def desktop_check(*, package=None):
     from tests.live import desktop_tools
     from scripts.package import NAME, VERSION
-    package = Path(__file__).resolve().parents[1] / 'dist' / (NAME + ' ' + VERSION)
+    if package is None:
+        package = Path(__file__).resolve().parents[1] / 'dist' / (NAME + ' ' + VERSION)
     psutil, sync_playwright = desktop_tools(package)
     service = package / 'runtime/python.exe'
     if not __debug__ or 'NMS_FINDER_TEST_DATA' not in (service.parent / 'src/main.py').read_text('utf-8'):

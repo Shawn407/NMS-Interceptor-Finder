@@ -6,10 +6,10 @@ function setupCards(){shipCards.setup()}
 
 const shipCards=(()=>{
   const cache=new Map(),queue=new Set(),pictures=new WeakMap()
-  let dialog,view,frame,scanning,observer,drawing=false
+  let dialog,view,frame,scanning,observer,drawing=false,searching=false
   const title=h=>({purple:'紫 · 保底',gold:h.score==null?'金 · 标准':'金 · 优选',rainbow:'炫彩 · 毕业'})[h.tier]||'历史记录'
   const score=h=>h.score==null?'未设偏好':'偏好匹配 '+Math.round(h.score*100)+'%'
-  const codes=h=>h.portals?.length?h.portals:[h.portal]
+  const codes=h=>!h.site&&h.portals?.length?h.portals:[h.portal]
   const available=h=>nativeReady()&&(!h.build||h.build===init.source.build)
   const missing=h=>!nativeReady()?'原生模型未就绪':h.build!==init.source.build?'模型构建不符':'模型暂不可用'
   function action(label,id,fn,cls){
@@ -35,7 +35,7 @@ const shipCards=(()=>{
   }
   function header(h){
     const top=el('div',null,'cap cardTop')
-    top.append(el('b',title(h)),el('span',score(h)+'　·　'+h.jetCount+' 喷'))
+    top.append(el('b',title(h)),el('span',score(h)))
     return top
   }
   function tag({hit:h,library}){
@@ -50,9 +50,50 @@ const shipCards=(()=>{
     meta.append(el('summary',compact?'符文与核验信息':'查看核验信息'))
     if(compact)for(const code of codes(h))meta.append(glyphs(code))
     meta.append(el('small','构建 '+h.build+'　·　'+h.environment+'　·　种子 '+h.seed+routeInfo(h)))
-    if(h.colours?.['SENTINELPROC.OVERLAY']==='2')
-      meta.append(el('small','覆盖层 2 · 预览显示主漆与骨架，实景副色暂未还原'))
     return meta
+  }
+  // Read only the active catalogue. Historical entries retain their original
+  // indices, but another build's swatches cannot describe those indices.
+  function paint(hit,expanded=false){
+    const box=el('div',null,'shipPaint')
+    const colours=hit.colours||{}
+    const overlay=paintOrder[0]
+    const layer=init.rows.find(r=>r.path===overlay)?.options.find(o=>o.optionId===colours[overlay])
+    if(!available(hit)||!layer?.paintVisibility){
+      box.append(el('small','缺少匹配的原生色板'))
+      return box
+    }
+    const title=el('span',layer.name,'shipFinish')
+    title.title=layer.effect||layer.name
+    box.append(title)
+    const hidden=[]
+    for(const [path,visibility] of Object.entries(layer.paintVisibility)){
+      if(visibility==='固定')continue
+      const row=init.rows.find(r=>r.path===path)
+      if(!row)continue
+      if(visibility==='隐藏'){hidden.push(row.name);continue}
+      const label=row.name+(visibility==='局部'?'（局部）':'')
+      const value=colours[path]
+      const option=row.options.find(o=>o.optionId===(value?.optionId??value))
+      if(!option?.hex||!option.tone||(typeof value==='object'&&!sameColour(option,value))){
+        box.append(el('small',label+'待核对'))
+        continue
+      }
+      const chip=el('span',null,'shipSwatch')
+      chip.dataset.channel=path
+      chip.dataset.index=option.optionId
+      const colour=el('i')
+      colour.style.backgroundColor=option.hex
+      chip.title=[label,option.name,option.family,option.hex].filter(Boolean).join(' · ')
+      chip.append(colour,el('span',label+' '+option.tone))
+      if(expanded)chip.append(el('code',option.hex))
+      box.append(chip)
+    }
+    const hint=(hidden.length?'当前预览不显示'+hidden.join('、')+'。':'')+
+      '点缀和黑色骨架为固定材质。色块取自原生色板，光照会影响观感。'
+    if(expanded)box.append(el('small',hint))
+    else box.title=hint
+    return box
   }
   function summary(h){
     const pieces=[]
@@ -109,12 +150,21 @@ const shipCards=(()=>{
     img.src=url
     node.replaceChildren(img)
   }
+  const pendingText=()=>searching?'点击查看 3D · 搜索结束后自动补图':'正在准备模型'
+  function setSearching(active){
+    if(searching===active)return
+    searching=active
+    // Keep cached pictures and immediate archive requests available. Defer
+    // only speculative work on the shared model process until the last job stops.
+    for(const node of queue)put(node,pendingText())
+    if(!active)enqueue()
+  }
   function enqueue(){
-    if(drawing||!queue.size||dialog.open||document.hidden)return
+    if(searching||drawing||!queue.size||dialog.open||document.hidden)return
     drawing=true
     requestIdleCallback(async()=>{
       try{
-        if(dialog.open||document.hidden||scene.moving||targetScene?.moving)return
+        if(searching||dialog.open||document.hidden||scene.moving||targetScene?.moving)return
         const [node]=queue
         if(!node)return
         queue.delete(node)
@@ -125,7 +175,8 @@ const shipCards=(()=>{
           if(!url){
             const data=await mesh(photo.hit,'flight')
             if(!node.isConnected||!photo.visible)return
-            if(dialog.open||scene.moving||targetScene?.moving){
+            if(searching||dialog.open||scene.moving||targetScene?.moving){
+              put(node,pendingText())
               queue.add(node)
               return
             }
@@ -140,7 +191,7 @@ const shipCards=(()=>{
         }
       }finally{
         drawing=false
-        if(queue.size)setTimeout(enqueue,90)
+        if(!searching&&queue.size)setTimeout(enqueue,90)
       }
     },{timeout:750})
   }
@@ -188,13 +239,13 @@ const shipCards=(()=>{
     const ref={hit,library,id}
     const card=el('div',null,'panel hit shipCard')
     card.dataset.tier=hit.tier||'past'
-    const preview=button('正在准备模型',()=>open(ref),'openCard')
+    const preview=button(pendingText(),()=>open(ref),'openCard')
     preview.setAttribute('aria-label','打开 '+hit.portal+' 飞船档案')
     const info=el('div',null,'cardInfo')
     info.append(el('small',tag(ref)),el('small','第 '+hit.planetIndex+' 颗'+biomeLabel(hit)))
     const actions=el('div',null,'hitActions')
     fillActions(actions,ref,false)
-    card.append(header(hit),preview,info,...codes(hit).map(copy),metadata(hit,true),actions)
+    card.append(header(hit),preview,paint(hit),info,...codes(hit).map(copy),metadata(hit,true),actions)
     card.onclick=e=>{
       if(!e.target.closest('button,details')&&!getSelection().toString())open(ref)
     }
@@ -203,8 +254,10 @@ const shipCards=(()=>{
   }
   function preferences(hit){
     const box=el('div',null,'archivePrefs')
-    if(!hit.preferences?.length)box.append(el('span',hit.score==null?'未设置偏好':'旧收藏未记录偏好明细'))
-    for(const p of hit.preferences||[]){
+    const items=visibleRules(hit.preferences||[])
+    if(hit.preferences?.some(retiredRule))box.append(el('span','已存分数沿用历史记录，旧版喷口偏好已停用。'))
+    else if(!items.length)box.append(el('span',hit.score==null?'未设置偏好':'旧收藏未记录偏好明细'))
+    for(const p of items){
       const name=p.keys?.length?getPaintLabel(p.keys):featureName(p.id)
       const mark=p.met===true?'✓ ':p.met===false?'✗ 缺少':'未能核对 · '
       const label=el('span',mark+name+' ×'+p.weight,p.met===true?'met':p.met===false?'unmet':'unverified')
@@ -240,8 +293,9 @@ const shipCards=(()=>{
       routes.append(row,glyphs(code))
     }
     const info=el('div',null,'archiveParts')
-    info.append(el('strong',h.jetCount+' 个飞行喷口　·　'+(ticket?'独立随机查询':tag(ref))),
+    info.append(el('strong',ticket?'独立随机查询':tag(ref)),paint(h,true),
       el('p',summary(h)),preferences(h),metadata(h))
+    if(h.site)routes.append(living.sentinelSite(h.site,notify))
     detail.append(routes,info)
     const footer=el('div',null,'archiveActions')
     const feedback=el('span','','archiveFeedback')
@@ -311,7 +365,9 @@ const shipCards=(()=>{
     const run=scanning={}
     clearView()
     dialog.dataset.tier='scanning'
-    const label=el('p','正在随机查询星系…')
+    const shapes=living.shapes('lucky')
+    const status=shapes.length?living.finding(shapes):'正在随机查询星系…'
+    const label=el('p',status)
     const pane=el('div',null,'luckyScan')
     pane.append(el('div',null,'scanRing'),el('h2','拦截机盲盒'),label,
       action('取消查询','luckyCancel',()=>dialog.close()))
@@ -320,7 +376,7 @@ const shipCards=(()=>{
     $('lucky').disabled=true
     $('luckyState').textContent=label.textContent
     try{
-      run.request=api('lucky')
+      run.request=api('lucky',shapes.length?{shapes}:{})
       const {ticket}=await run.request
       if(scanning!==run)return
       while(scanning===run){
@@ -333,7 +389,8 @@ const shipCards=(()=>{
           return
         }
         if(data.status!=='running')throw Error(data.error||'已取消随机查询')
-        put(label,'已查询 '+data.done+' 个地址 · 正在寻找可用天体')
+        put(label,shapes.length?status+'　'+number(data.planets)+' 颗星球 · '+number(data.scanned)+' 个坠毁点':
+          '已查询 '+data.done+' 个地址 · 正在寻找可用天体')
         await new Promise(resolve=>setTimeout(resolve,50))
       }
     }catch(e){
@@ -363,10 +420,13 @@ const shipCards=(()=>{
         if(photo.visible){
           const url=cache.get(photo.key)
           if(url)showPicture(node,url)
-          else queue.add(node)
+          else{
+            put(node,pendingText())
+            queue.add(node)
+          }
         }else{
           queue.delete(node)
-          node.textContent='正在准备模型'
+          node.textContent=pendingText()
           if(!node.isConnected)observer.unobserve(node)
         }
       }
@@ -391,5 +451,5 @@ const shipCards=(()=>{
       lucky.onclick=drawLucky
     }
   }
-  return {setup,panel,fit}
+  return {setup,panel,fit,paint,setSearching}
 })()

@@ -1,159 +1,80 @@
-"""Small, session-scoped fleet of checked, read-only Windows helpers.
-
-Map counts are single-flight. A lease stays with the same single-threaded
-emulator through scan/resolve. Only the caller performs matching and settlement.
-"""
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+"""Session ownership and checked conversion from the public CLI protocol."""
 from contextvars import ContextVar
-import os
-from threading import Condition, Event, Lock
+import re
+from threading import Event, Lock
 
+from .cli import Connection, LoadChanged, MODES
 from .private import Private, BUILD
 from .region import check_proof, classify, galaxy_index, PURPLE_SIZE, PURPLE_START
 from .source import Source
 if __package__.startswith('src.'):
-    from ..search.verify import scan_targets
+    from ..core.match import effective_rule, evidence, match, NAMES
+    from ..search.verify import portal, scan_targets, BIOMES, SPECIAL, BUILDABLE, ZERO_DENSITY
 else:
-    from search.verify import scan_targets
+    from core.match import effective_rule, evidence, match, NAMES
+    from search.verify import portal, scan_targets, BIOMES, SPECIAL, BUILDABLE, ZERO_DENSITY
 
 
-def worker_count(cores,free_mb,commit_mb):
-    # Each interpreter owns its own emulator. Bound working set *and* private
-    # commit, leaving room for the renderer, map service and Windows.
-    return max(1,min(5,(cores-2)//3,(free_mb-1550)//550,(commit_mb-2400)//1250))
-
-
-def capacity():
-    if os.name!='nt':
-        return 1
-    import ctypes as c
-    class Memory(c.Structure):
-        _fields_=[('size',c.c_uint32),('load',c.c_uint32),('total',c.c_uint64),
-                  ('free',c.c_uint64),('commit',c.c_uint64),('available',c.c_uint64),
-                  ('virtual',c.c_uint64*3)]
-    data=Memory(size=c.sizeof(Memory))
-    if not c.windll.kernel32.GlobalMemoryStatusEx(c.byref(data)):
-        return 1
-    cores=getattr(os,'process_cpu_count',os.cpu_count)() or 1
-    return worker_count(cores,data.free>>20,data.available>>20)
-
-
-class _Fleet:
-    def __init__(self,factory,count):
-        self.condition=Condition()
-        self.closed=False
-        self.map_lock=Lock()
-        self.count_lock=Lock()
-        self.counts=OrderedDict()
-        self.map=factory('map')
-        self.workers=[factory('system') for _ in range(count)]
-        self.free=self.workers.copy()
-        self.waiting=0
-        self.rechecks=0
-        self.startup=ThreadPoolExecutor(min(count+1,3),thread_name_prefix='prepare')
-
-    def preheat(self):
-        # A slow read must not hold up the UI. Failed reads are retried by
-        # Private on demand, with the same manifest and build checks.
-        with self.condition:
-            if not self.closed:
-                self.startup.submit(self.map.request,'warmMap')
-                for w in self.workers:
-                    self.startup.submit(w.request,'warm')
-
-    def close(self):
-        with self.condition:
-            self.closed=True
-            self.condition.notify_all()
-        self.startup.shutdown(wait=False,cancel_futures=True)
-        for w in [self.map,*self.workers]:
-            w.close()
-
-    def region(self,key,cancelled,galaxy=0):
-        region=(galaxy,*key[:3])
-        def cached():
-            with self.count_lock:
-                if self.closed or cancelled.is_set():
-                    raise InterruptedError
-                if region in self.counts:
-                    self.counts.move_to_end(region)
-                    return self.counts[region]
-        count=cached()
-        if count is not None:
-            return count
-        with self.map_lock:
-            count=cached()
-            if count is not None:
-                return count
-            data=self.map.request('map',key=key,galaxy=galaxy) if galaxy else self.map.request('map',key=key)
-            normal,extra=data['normalCount'],data.get('purpleCount',0)
-            if (type(normal) is not int or not 0<=normal<=PURPLE_START or type(extra) is not int
-                    or extra not in (0,PURPLE_SIZE) or (extra and not normal)):
-                raise ValueError('区域星表无效')
-            count=(normal,extra)
-            with self.count_lock:
-                self.counts[region]=count
-                if len(self.counts)>128:
-                    self.counts.popitem(last=False)
-            return count
-
-    @contextmanager
-    def lease(self,priority,confirm,cancelled):
-        # Route rechecks through one warm geometry cache. Let it run scans
-        # between confirmations without loading full meshes in every process.
-        with self.condition:
-            self.waiting+=int(priority)
-            self.rechecks+=int(confirm)
-            try:
-                while True:
-                    if self.closed or cancelled.is_set():
-                        raise InterruptedError
-                    if confirm and self.workers[0] in self.free:
-                        w=self.workers[0]
-                        self.free.remove(w)
-                        break
-                    if not confirm and (priority or not self.waiting):
-                        available=next((worker for worker in reversed(self.free)
-                                        if not self.rechecks or worker is not self.workers[0]),None)
-                        if available is not None:
-                            w=available
-                            self.free.remove(w)
-                            break
-                    self.condition.wait()
-            finally:
-                self.waiting-=int(priority)
-                self.rechecks-=int(confirm)
-                self.condition.notify_all()
-        try:
-            yield w
-        finally:
-            with self.condition:
-                self.free.append(w)
-                self.condition.notify_all()
+def decode(key,item,galaxy):
+    """Fail closed on contradictory route, eligibility and planet data."""
+    if item['input']!=portal(key,1):
+        raise ValueError('引擎地址与请求不符')
+    status=item['status']
+    if status not in ('outOfRange','special','abandoned','uncharted','empty','eligible'):
+        raise ValueError('未知星系状态')
+    row=dict(address=key,build=BUILD,normalCount=item['normalCount'],starType=item['starType'],
+             anomaly=item['anomaly'],valid=status not in ('outOfRange','special'),galaxy=galaxy,
+             abandoned=status=='abandoned',uncharted=status=='uncharted',planets=item['planets'],
+             inhabited=status not in ('outOfRange','special','uncharted'),hasInterceptor=False,seed=None)
+    if key[3]>PURPLE_START:
+        row['purpleCount']=PURPLE_SIZE
+    if not row['valid']:
+        if min(key[0],key[2])<-2047 or key[1]<-127:
+            reason='该区域超出普通传送门边界'
+        else:
+            reason=classify(key[3],row['normalCount'],max(0,row['starType']),max(0,row['anomaly']),
+                            PURPLE_SIZE,locator=galaxy is not None)
+        if not reason:
+            raise ValueError('星区上限与状态不一致')
+        row['reason']=reason
+    check_proof(key,row,galaxy=galaxy)
+    if status not in ('eligible','empty'):
+        if item['seed'] is not None or item['portals'] or row['planets']:
+            raise ValueError('无效星系包含飞船数据')
+        return row
+    worlds=row['planets']
+    if not 1<=len(worlds)<=6:
+        raise ValueError('天体数量不符')
+    for i,world in enumerate(worlds,1):
+        if (world['index']!=i or world['biome'] not in BIOMES|SPECIAL
+                or world['buildingLevel'] not in BUILDABLE+ZERO_DENSITY):
+            raise ValueError('天体数据不完整')
+    targets,_,row['excluded']=scan_targets(key,worlds,True)
+    seed=item['seed']
+    if seed is not None and not re.fullmatch('0x[0-9A-F]{16}',seed):
+        raise ValueError('外观种子不完整')
+    expected=sorted(targets) if seed else []
+    if (expected!=item['portals'] or bool(expected)!=(status=='eligible')
+            or item.get('portal')!=(expected[0] if expected else None)):
+        raise ValueError('目标星球与引擎判定不符')
+    if expected:
+        row.update(hasInterceptor=True,seed=seed)
+    return row
 
 
 class Pool:
-    def __init__(self,root,*,count=None,factory=None):
-        self.count=count or capacity()
-        self.factory=factory or (lambda role:Private(root,role=role))
+    """Share one native team and region LRU across all tasks in this session."""
+    def __init__(self,root,*,model,connection=None):
+        self.root=root
+        self.model=model
+        self.connection=connection or Connection(root)
         self.lock=Lock()
-        self.fleet=None
-        self.closed=False
-        self.active={}
-        self.retiring=False
+        self.scan_order=Lock()
 
-    def _get(self):
-        if self.closed:
-            raise InterruptedError
-        if self.fleet is None:
-            self.fleet=_Fleet(self.factory,self.count)
-        return self.fleet
-
-    def preheat(self):
-        with self.lock:
-            self._get().preheat()
+    def set_load(self,value):
+        if value not in MODES:
+            raise ValueError('请选择省资源、均衡或全速')
+        self.connection.mode=value
 
     def client(self,owner):
         return _Client(self,owner)
@@ -161,63 +82,17 @@ class Pool:
     def source(self,owner,model):
         return Source(self.client(owner),BUILD,BUILD,True,model)
 
-    def locator_source(self,model,galaxy):
-        # An immutable scope per lookup keeps preview, search and grid requests independent.
-        return Source(_Client(self,'locator',galaxy=galaxy_index(galaxy)),BUILD,BUILD,True,model)
-
-    def cancel(self,client,*,retire=True):
-        with self.lock:
-            client.epoch.set()
-            client.epoch=Event()
-            other=any(c is not client and n for c,n in self.active.items())
-            fleet=self.fleet
-            if fleet is None:
-                return
-            if retire and other:
-                self.retiring=True
-            if other or not retire:
-                with fleet.condition:
-                    fleet.condition.notify_all()
-                return
-            self.fleet=None
-            self.retiring=False
-        fleet.close()
+    def locator_source(self,model,galaxy,*,session=None):
+        client=_Client(self,'locator',galaxy=galaxy_index(galaxy),session=session)
+        return Source(client,BUILD,BUILD,True,model)
 
     def close(self):
-        with self.lock:
-            self.closed=True
-            fleet,self.fleet=self.fleet,None
-        if fleet:
-            fleet.close()
-
-    @contextmanager
-    def session(self,client):
-        with self.lock:
-            epoch=client.bound.get() or client.epoch
-            if epoch.is_set():
-                raise InterruptedError
-            if client.owner=='jobs':
-                self.retiring=False
-            fleet=self._get()
-            self.active[client]=self.active.get(client,0)+1
-        try:
-            yield fleet,epoch
-            if epoch.is_set():
-                raise InterruptedError
-        finally:
-            with self.lock:
-                self.active[client]-=1
-                if not self.active[client]:
-                    del self.active[client]
-                close=self.retiring and not any(self.active.values()) and self.fleet is fleet
-                if close:
-                    self.fleet=None
-                    self.retiring=False
-            if close:
-                fleet.close()
+        self.connection.close()
 
 
 class _Client:
+    # Same generation rules and evidence as the previous reader. Keep existing
+    # progress, bookmarks and SQLite identities usable without a migration.
     name=Private.name
     environment=Private.environment
     version=Private.version
@@ -225,114 +100,152 @@ class _Client:
     predecessors=Private.predecessors
     domain=Private.domain
     unsupported=Private.unsupported
-    timeout=Private.timeout
-    portal_check=True
-    encounter_check=True
-    staged=True
+    timeout=300
+    portal_check=encounter_check=stream_verified=True
+    parallelism=1
 
-    def __init__(self,pool,owner,*,galaxy=None):
+    def __init__(self,pool,owner,galaxy=None,session=None):
         self.galaxy=galaxy
+        self.session=session
         if galaxy:
             self.environment=f'Galaxy-{galaxy+1}-normal'
         self.pool=pool
+        self.root=pool.root
         self.owner=owner
-        # On a multi-core PC with little free RAM, borrow the existing
-        # map process for short site batches. Never allocate a second
-        # SystemGen to achieve this, or change the search capacity.
-        cores=getattr(os,'process_cpu_count',os.cpu_count)() or 1
-        self.borrow_map=owner=='sites' and pool.count==1 and cores>=3
-        self.parallelism=pool.count+int(self.borrow_map)
+        self.living_load={}
         self.epoch=Event()
         self.bound=ContextVar('submitted_epoch',default=None)
 
-    def prime_region(self,key):
-        # Warm one table in an already running fleet. Never restart after
-        # stop, probe an address, advance a sampler or persist anything.
-        with self.pool.lock:
-            fleet=self.pool.fleet
-            if fleet and not self.pool.retiring:
-                return fleet.startup.submit(fleet.region,key,Event())
-
     def bind(self,fn):
-        # Capture before submitting. A stale retry after pause must not start
-        # more processes, even if a new job has already resumed.
-        epoch=self.epoch
+        epoch=self.bound.get() or self.epoch
         def run(*args):
             token=self.bound.set(epoch)
             try:
+                if epoch.is_set():
+                    raise InterruptedError
                 return fn(*args)
             finally:
                 self.bound.reset(token)
         return run
 
     def cancel(self):
-        self.pool.cancel(self,retire=self.owner=='jobs')
+        with self.pool.lock:
+            self.epoch.set()
+            self.epoch=Event()
+            self.pool.connection.interrupt(self)
 
     def discard(self):
-        self.pool.cancel(self,retire=False)
+        self.cancel()
 
-    def _query(self,key,confirm):
-        with self.pool.session(self) as (fleet,epoch):
-            high=key[3]>PURPLE_START
-            if high and self.owner not in ('lookup','locator'):
-                raise ValueError('紫色星系仅支持指定门码核验与增压定位')
-            scope={} if self.galaxy is None else dict(galaxy=self.galaxy)
-            count,extra=fleet.region(key,epoch,self.galaxy or 0)
-            if not count or (not high and key[3]>=count):
-                return dict(address=key,build=BUILD,normalCount=count,valid=False,inhabited=False,
-                            reason=classify(key[3],count,0,0,extra),seed=None,hasInterceptor=False,planets=[])
-            with fleet.lease(self.owner!='jobs',confirm,epoch) as w:
-                op='recheck' if confirm else 'scan'
-                if high:
-                    if extra!=PURPLE_SIZE:
-                        raise ValueError('缺少紫色星系表，无法核验此门码')
-                    row=w.request(op,key=key,normalCount=count,purpleCount=extra,**scope)
-                else:
-                    row=w.request(op,key=key,normalCount=count,**scope)
-                row['address']=tuple(row['address'])
-                if row['address']!=key or row['build']!=BUILD or row['normalCount']!=count:
-                    raise ValueError('生成地址、版本或星区不符')
-                check_proof(key,row,galaxy=self.galaxy)
-                if not confirm and row['hasInterceptor']:
-                    if epoch.is_set():
-                        raise InterruptedError
-                    targets,_,excluded=scan_targets(key,row['planets'],True)
-                    if not targets:
-                        row.update(hasInterceptor=False,seed=None,excluded=excluded)
-                    else:
-                        data=w.request('resolve',key=key,**scope)
-                        if set(data)!={'parts','selections','colours','deepCatalogue'} or not all(data.values()):
-                            raise ValueError('部件或涂装解析不完整')
-                        row.update(data)
-                return row
+    def close(self):
+        if self.owner=='lookup':
+            self.pool.close()
 
-    def _sites(self,op,**payload):
-        if self.owner!='sites':
-            raise ValueError('定位请求来源无效')
-        with self.pool.session(self) as (fleet,epoch):
-            # Only the small, self-contained surface and inventory routines
-            # can share this process. Leave a busy atlas query undisturbed.
-            if self.borrow_map and op=='siteBatch' and fleet.map_lock.acquire(blocking=False):
+    def _request(self,job,consume):
+        if self.session is not None:
+            # The locator's preflight and its site stream share cancellation.
+            return self.session._request(job,consume)
+        epoch=self.bound.get() or self.epoch
+        return self.pool.connection.execute(self,epoch,job,consume)
+
+    @property
+    def telemetry(self):
+        if self.owner=='living-search':
+            return self.living_load.copy()
+        return self.pool.connection.telemetry.copy()
+
+    def scan(self,keys,receive,*,dimension=None):
+        if not 1<=len(keys)<=10000:
+            raise ValueError('门码数量无效')
+        if self.owner not in ('lookup','locator') and any(k[3]>PURPLE_START for k in keys):
+            raise ValueError('紫色星系仅支持指定门码核验与增压定位')
+        if dimension is not None and (self.galaxy is not None or type(dimension) is not int or not 1<=dimension<=256):
+            raise ValueError('星系维度错误')
+        request=dict(op='scan-sentinel',portals=[portal(k,1) for k in keys],
+                     dimension=dimension or (self.galaxy or 0)+1,all=True)
+        if self.galaxy is not None:
+            request['manual']=True
+        if self.owner!='jobs':
+            return self._scan(keys, receive, request)
+        # Prepare the complete portal array *before* waiting for the previous
+        # request. Keep the same place in the queue across a mode change.
+        offset=0
+        def deliver(i,row):
+            nonlocal offset
+            receive(offset,row)
+            offset+=1
+        codes=request['portals']
+        with self.pool.scan_order:
+            while offset<len(keys):
                 try:
-                    if epoch.is_set() or fleet.closed:
-                        raise InterruptedError
-                    return fleet.map.request(op,**payload)
-                finally:
-                    fleet.map_lock.release()
-            with fleet.lease(True,False,epoch) as worker:
-                return worker.request(op,**payload)
+                    request['portals']=codes[offset:]
+                    return self._scan(keys[offset:],deliver,request)
+                except LoadChanged:
+                    continue  # only the unreported suffix is retried
 
-    def candidates(self,key,body,galaxy=0):
-        data=self._sites('siteGrid',key=key,body=body,galaxy=galaxy_index(galaxy))
-        if galaxy_index(data.get('galaxy'))!=galaxy:
-            raise ValueError('候选网格维度与所选维度不符')
-        return data['params'],data['cells']
+    def _scan(self,keys,receive,request):
+        # A truncated stream must never settle the last address of a batch.
+        # Earlier fully verified rows can still be checkpointed as they arrive.
+        last=None
+        def consume(event):
+            nonlocal last
+            if event['event']=='started' and event['total']!=len(keys):
+                raise ValueError('引擎批次大小不一致')
+            if event['event']=='item':
+                i=event['ordinal']-1
+                row=decode(keys[i],event,self.galaxy)
+                if i==len(keys)-1:
+                    last=row
+                else:
+                    receive(i,row)
+        done=self._request(request,consume)
+        if done['scanned']!=len(keys) or last is None:
+            raise ValueError('缺少候选地址')
+        receive(len(keys)-1,last)
 
-    def predict(self,params,cells):
-        return self._sites('siteBatch',params=params,cells=cells)['points']
+    def resolve(self,row):
+        if row['hasInterceptor']:
+            return dict(row,**self.pool.model.resolve(row['seed']))
+        return row
+
+    def candidates(self, rows, rule):
+        """Structural rejection is final only on explicit descriptor evidence.
+
+        Preserve order. None means a proven mismatch, never a missing field.
+        No colour or mesh work runs for the rejected seeds.
+        """
+        reader=self.pool.model
+        rule=effective_rule(rule)
+        structure={name:[k for k in rule[name] if k in NAMES or
+                         k.startswith(('slot:', 'empty:', 'part:'))]
+                   for name in ('must','exclude','absentGroups')}
+        constrained=any(structure.values())
+        structure['prefer']=[]
+        details=reader.batch('structure',[row['seed'] for row in rows])
+        keep=[]
+        for i,item in enumerate(details):
+            if not item['parts'] or item['parts']!=[s['optionId'] for s in item['selections']]:
+                raise ValueError('部件索引与路径不一致')
+            if constrained and match(structure,evidence(item,reader.catalogue_index))[0] is False:
+                continue
+            keep.append(i)
+        result=[None]*len(rows)
+        if keep:
+            colours=reader.batch('paint',[rows[i]['seed'] for i in keep])
+            for i,paint in zip(keep,colours,strict=True):
+                result[i]=dict(rows[i],**details[i],colours=paint)
+        return result
 
     def base(self,key):
-        return self._query(key,False)
+        rows=[]
+        self.scan([key],lambda i,row:rows.append(row))
+        return self.resolve(rows[0])
 
-    def confirm(self,key):
-        return self._query(key,True)
+    # Explicit re-reads of a single address remain available to old callers.
+    confirm=base
+
+    def locate(self,code,galaxy,receive,*,kind='sentinel',shapes=()):
+        job=dict(op='locate',kind=kind,portal=code,dimension=galaxy_index(galaxy)+1)
+        if shapes:
+            job['shapes']=list(shapes)
+        return self._request(job,receive)

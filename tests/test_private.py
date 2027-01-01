@@ -9,7 +9,8 @@ from src.adapters.private import Private
 
 class Local(unittest.TestCase):
     def test_strict_encounter_version(self):
-        engine=Private(Path('unused'))
+        from src.adapters.pool import Pool
+        engine=Pool(Path('unused'),model=None).client('lookup')
         self.addCleanup(engine.close)
         self.assertTrue(engine.encounter_check)
         self.assertEqual(engine.version,'5b02525-readonly-3')
@@ -32,11 +33,11 @@ class Local(unittest.TestCase):
 
     def test_no_fixture_channel(self):
         with TemporaryDirectory() as tmp:
-            Path(tmp,'worker.py').write_text("import sys,json\nfor s in sys.stdin: print(json.dumps({'address':json.loads(s)['key'],'fields':sorted(json.loads(s))}),flush=True)")
+            Path(tmp,'worker.py').write_text("import sys,json\nfor s in sys.stdin: print(json.dumps({'address':json.loads(s)['seed'],'fields':sorted(json.loads(s))}),flush=True)")
             engine=Private(Path(tmp),sys.executable)
             self.addCleanup(engine.close)
-            got=engine.base((1,2,3,4))
+            got=engine.request('appearance',seed='0x1234')
             engine.close()
-            self.assertEqual(got['fields'],['key','op'])
+            self.assertEqual(got['fields'],['op','seed'])
             engine.close()
-            self.assertEqual(got['address'],(1,2,3,4))
+            self.assertEqual(got['address'],'0x1234')

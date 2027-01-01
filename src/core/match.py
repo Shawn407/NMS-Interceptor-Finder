@@ -45,7 +45,27 @@ def colour_key(path,value):
     return 'colour:'+path+'='+sha256(canonical).hexdigest()
 
 
+_RETIRED_JET = re.compile(r'jets\.[0-9]+').fullmatch
+
+
+def effective_rule(rule):
+    """Project a saved filter onto supported evidence without mutating old files."""
+    result = rule
+    for field in ('must', 'exclude', 'absentGroups', 'prefer'):
+        entries = rule.get(field, ())
+        if field == 'prefer':
+            kept = [item for item in entries if not _RETIRED_JET(item['id'])]
+        else:
+            kept = [key for key in entries if not _RETIRED_JET(key)]
+        if len(kept) < len(entries):
+            if result is rule:
+                result = rule.copy()
+            result[field] = kept
+    return result
+
+
 def conflicts(rule):
+    rule=effective_rule(rule)
     must=set(rule['must'])
     empty=set(rule['absentGroups'])
     no=set(rule['exclude']) | empty
@@ -58,7 +78,7 @@ def conflicts(rule):
     for k in sorted(implied & no):
         errors.append(NAMES.get(k,k)+' 同时要求存在和排除或为空')
     exclusive=[{'landing.tank','landing.basic'},{'landing.tank','wing.lowerSurface'},
-               {'landing.basic','wing.lowerSurface'},{k for k in must if k.startswith('jets.')}]
+               {'landing.basic','wing.lowerSurface'}]
     for path in {k.rsplit('=',1)[0] for k in must if '=' in k}:
         exclusive.append({k for k in must if k.startswith(path+'=')})
     for group in exclusive:
@@ -68,8 +88,9 @@ def conflicts(rule):
 
 
 def unresolved(rule,known):
+    rule=effective_rule(rule)
     hard=set(rule['must']+rule['exclude']+rule['absentGroups'])
-    return sorted(k for k in hard-set(known) if not re.fullmatch(r'jets\.[0-9]+',k))
+    return sorted(hard-set(known))
 
 
 def missing_hard(rule,data):
@@ -132,9 +153,29 @@ EMPTY_GROUPS={
 _VISIBLE={_LEGACY[k]:values for k,values in EMPTY_GROUPS.items()}
 
 
-def _parts(row,rows,f):
+class _Catalogue:
+    """Lookup tables for one installed descriptor tree, shared by its readers."""
+    def __init__(self, rows):
+        self.parts={r['path']:r for r in rows if r.get('kind','part')=='part'}
+        self.options={p:{o['optionId']:o for o in r['options']} for p,r in self.parts.items()}
+        self.keys={p:tuple((oid,'part:'+p+'='+oid) for oid in choices)
+                   for p,choices in self.options.items()}
+        self.channels=[r for r in rows if r.get('kind')=='colour' and r.get('activeWhen')]
+        self.switches={r['path']:{o['optionId']:o['paintVisibility'] for o in r['options']
+                                   if o.get('paintVisibility')}
+                       for r in rows if r.get('kind')=='colour' and
+                       any(o.get('paintVisibility') for o in r.get('options',()))}
+
+
+def prepare_catalogue(rows):
+    if isinstance(rows,_Catalogue):
+        return rows
+    return _Catalogue(tuple(rows or ()))
+
+
+def _parts(row,index,f):
     """Resolve explicit empty, physical, unreachable and indeterminate slots."""
-    catalogue={r['path']:r for r in rows or () if r.get('kind','part')=='part'}
+    catalogue=index.parts
     selected={}
     invalid=set()
     def add(path,oid):
@@ -173,7 +214,7 @@ def _parts(row,rows,f):
     slots={}
     if catalogue:
         f['resolvedCatalogue']=True
-        options={p:{o['optionId']:o for o in r['options']} for p,r in catalogue.items()}
+        options=index.options
         invalid.update(p for p,v in selected.items() if v not in options.get(p,{}))
         for p,r in catalogue.items():
             requires=r.get('requires',{})
@@ -181,8 +222,8 @@ def _parts(row,rows,f):
             disabled=any(k not in invalid and k in selected and selected[k]!=v for k,v in requires.items())
             unknown=(p in invalid or (disabled and p in selected) or
                      (not disabled and (not chosen or any(k not in selected or k in invalid for k in requires))))
-            for oid in options[p]:
-                f['part:'+p+'='+oid]=None if unknown else (not disabled and chosen==oid)
+            for oid,key in index.keys[p]:
+                f[key]=None if unknown else (not disabled and chosen==oid)
             if unknown:
                 slots[p]=None
             elif (disabled or options[p][chosen].get('empty',False)
@@ -278,7 +319,8 @@ def _semantic(slots):
 def evidence(row,rows=None):
     """Resolve descriptor evidence independently of display labels and presets."""
     f={}
-    slots=_parts(row,rows,f)
+    index=prepare_catalogue(rows)
+    slots=_parts(row,index,f)
     f.update(_semantic(slots))
     for path,value in slots.items():
         occupied=None if value is None else bool(value)
@@ -295,9 +337,7 @@ def evidence(row,rows=None):
             f[key]=True
     # A generated seed can include dormant swatches. Colour sets describe the
     # visible paint, so check the native material switch before crediting one.
-    for channel in rows or ():
-        if channel.get('kind')!='colour' or not channel.get('activeWhen'):
-            continue
+    for channel in index.channels:
         enabled=True
         for parent,options in channel['activeWhen'].items():
             chosen=row.get('colours',{}).get(parent)
@@ -309,8 +349,21 @@ def evidence(row,rows=None):
                 enabled=False
                 break
         f['active:'+channel['path']]=enabled
-    if type(row.get('jetCount')) is int:
-        f['jets.'+str(row['jetCount'])]=True
+    # An opaque upper layer can hide a paint channel even when the
+    # underlying sampler is present. Use the preview's visibility metadata.
+    for path,options in index.switches.items():
+        selected=row.get('colours',{}).get(path)
+        if isinstance(selected,dict):
+            selected=selected.get('optionId')
+        if selected not in options:
+            for states in options.values():
+                for channel,visible in states.items():
+                    if visible=='隐藏' and f.get('active:'+channel) is not False:
+                        f['active:'+channel]=None
+            continue
+        for channel,visible in options[selected].items():
+            if visible=='隐藏':
+                f['active:'+channel]=False
     for key,v in row.get('facts',{}).items():
         f[key]=v if f.get(key) in (None,v) else None
     if row.get('deepCatalogue') is True:
@@ -322,8 +375,6 @@ def _explicit(data,key):
     prefix=None
     if '=' in key:
         prefix=key.rsplit('=',1)[0]+'='
-    elif key.startswith('jets.'):
-        prefix='jets.'
     if prefix:
         active=[k for k,v in data.items() if v is True and k.startswith(prefix)]
         if len(active)>1:
@@ -336,6 +387,12 @@ def _explicit(data,key):
 def fact(data,key):
     if key.startswith('part:') and data.get('resolvedCatalogue') is True:
         return data.get(key)
+    if '=' in key:
+        # Legacy swatches store "path=id" while bound keys carry a colour: prefix.
+        path=key.removeprefix('colour:').rsplit('=',1)[0]
+        active=data.get('active:'+path,True)
+        if active is not True:
+            return active
     state=_explicit(data,key)
     if data.get('deepCatalogue') is True and key.startswith('part:') and '=' in key:
         # In a full descriptor path, slot names alternate with parent option IDs.
@@ -364,14 +421,16 @@ def _paint_state(group,data):
 def _hard(rule,data):
     for field in ('must','exclude','absentGroups'):
         for key in rule[field]:
-            yield key,fact(data,key),field=='must'
+            if not _RETIRED_JET(key):
+                yield key,fact(data,key),field=='must'
     for group in rule.get('paint',()):
         if group['mode']!='prefer':
             yield group['path'],_paint_state(group,data),group['mode']=='must'
 
 
 def preference_details(rule,data):
-    result=[dict(id=p['id'],weight=p['weight'],met=fact(data,p['id'])) for p in rule['prefer']]
+    result=[dict(id=p['id'],weight=p['weight'],met=fact(data,p['id']))
+            for p in rule['prefer'] if not _RETIRED_JET(p['id'])]
     for group in rule.get('paint',()):
         if group['mode']=='prefer':
             result.append(dict(id=group['path'],weight=group.get('weight',1),

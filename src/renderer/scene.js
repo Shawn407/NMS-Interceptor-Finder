@@ -5,6 +5,17 @@ function camera(){
   return {yaw:views.斜前[0],pitch:views.斜前[1],zoom:1,dx:0,dy:0,target:[0,0,0],neutral:false}
 }
 
+// Straight-alpha source-over for the Living Ship's glass shimmer and exhaust.
+// The canvas buffer packs RGBA in little-endian order, including clear pixels.
+function compositeSurface(front,back,opacity){
+  const background=(back>>>24)*(1-opacity/255)
+  const total=opacity+background,weight=opacity/total
+  const r=(front&255)*weight+(back&255)*(1-weight)
+  const g=((front>>>8)&255)*weight+((back>>>8)&255)*(1-weight)
+  const b=((front>>>16)&255)*weight+((back>>>16)&255)*(1-weight)
+  return Math.round(r)|Math.round(g)<<8|Math.round(b)<<16|Math.round(total)<<24
+}
+
 // Traverse referenced vertices directly: spreading a large mesh into Math.min
 // would exceed the JavaScript argument limit. Ignore unused buffer padding.
 function bounds(faces){
@@ -243,7 +254,7 @@ class Scene{
     const [cx,cy,cz]=c.target
     for(let index=0;index<this.faces.length;index++){
       const f=this.faces[index]
-      const {positions,indices,colors}=f
+      const {positions,indices,colors,alpha}=f
       if(this.projected.length<positions.length)this.projected=new Float32Array(positions.length)
       const points=this.projected
       for(let n=0;n<positions.length;n+=3){
@@ -283,6 +294,8 @@ class Scene{
         const ru=colors[ib]-r,gu=colors[ib+1]-g,bu=colors[ib+2]-b
         const rv=colors[ic]-r,gv=colors[ic+1]-g,bv=colors[ic+2]-b
         const red=r*k+80*strength+.5,green=g*k+49*strength+.5,blue=b*k+22*strength+.5
+        const a0=alpha?alpha[indices[n]]:255
+        const au=alpha?alpha[indices[n+1]]-a0:0,av=alpha?alpha[indices[n+2]]-a0:0
         const flat=highlight||!(ru||gu||bu||rv||gv||bv)
         const col=highlight?0xff1a96ff:0xff000000 | Math.min(255,red) | Math.min(255,green)<<8 | Math.min(255,blue)<<16
         const du=by/det,dv=-ay/det
@@ -292,12 +305,15 @@ class Scene{
             if(u< -1e-8||v< -1e-8||u+v>1.00000001)continue
             const at=j*w+i,depth=t+az*u+bz*v
             if(depth<z[at])continue
+            const opacity=alpha?Math.min(255,a0+au*u+av*v):255
+            if(opacity<.5)continue
             z[at]=depth
             ids[at]=index+1
-            buf[at]=flat?col:0xff000000 |
+            const color=flat?col:0xff000000 |
               Math.min(255,red+k*(ru*u+rv*v)) |
               Math.min(255,green+k*(gu*u+gv*v))<<8 |
               Math.min(255,blue+k*(bu*u+bv*v))<<16
+            buf[at]=opacity<255?compositeSurface(color,buf[at],opacity):color
           }
         }
       }

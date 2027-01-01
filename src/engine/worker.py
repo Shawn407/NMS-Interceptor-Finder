@@ -17,7 +17,8 @@ stamp=manifest()
 def validate():
     if len(list(banks.installed('GAMEDATA/PCBANKS').glob('*.pak')))!=len(paks) or exe.stat().st_mtime_ns!=stat.st_mtime_ns or exe.stat().st_size!=stat.st_size or manifest()!=stamp:
         raise ValueError('updated')
-from galaxy import generate
+import preview
+from region import Manifest
 from shapes import generator as g
 import appearance, emit, coating, native
 
@@ -37,42 +38,75 @@ def hierarchy(groups,depth=0):
             options.append(dict(optionId=oid,name=opt['name'] or oid,empty=(oid in native.empty_ids()),linked=(native.option_kinds()[oid]=='linked'),children=children))
         nodes.append(dict(id=group['type'],options=options))
     return nodes
-roots=hierarchy(g.load_descriptor(g.resolve_root('sentinel'),None))
+descriptor=g.load_descriptor(g.resolve_root('sentinel'),None)
+roots=hierarchy(descriptor)
+
+
 def choices(seed):
-    stack=['']
-    result=[]
-    for depth,group,oid,*_ in g.explain(seed,'sentinel'):
-        path=stack[depth]+group
-        stack[depth+1:]=[path+'/'+oid+'/']
-        result.append(dict(path=path,optionId=oid))
-    return result
+    return g.describe(descriptor,seed)['selections']
+
+
+def _seed(text):
+    if not isinstance(text,str) or len(text)!=18 or not text.startswith('0x'):
+        raise ValueError('seed')
+    seed=int(text,16)
+    if text != f'0x{seed:016X}':
+        raise ValueError('seed')
+    return seed
+
+
 def serve(q):
-    validate()
     op=q['op']
     if op=='hello':return dict(build=build,manifest=fingerprint)
-    if op=='catalogue': return dict(roots=roots+coating.nodes())
+    if op=='catalogue':
+        coating.prepare()
+        return dict(roots=roots+coating.nodes())
     if op=='mesh' and set(q)=={'op','selections','colours','flying'}:
         return native.packet(q['selections'],q['colours'],q['flying'])
-    if op not in ('base','confirm') or set(q)!={'op','key'}: raise ValueError('bad request')
-    key=tuple(q['key'])
-    if not 1<=key[-1]<=767:raise ValueError('domain')
-    row=generate(key,op=='confirm')
-    if not row['inhabited'] or not row['hasInterceptor']:
-        row.update(hasInterceptor=False,seed=None)
-    if op=='base' and row['hasInterceptor']:
-        seed=int(row['seed'],16)
-        row.update(parts=g.part_ids(seed,'sentinel'),selections=choices(seed),deepCatalogue=True)
-    if op=='confirm' and row['valid'] and row['inhabited'] and row['hasInterceptor'] and any(p['dissonant'] for p in row['planets']):
-        seed=int(row['seed'],16)
-        row.update(parts=g.part_ids(seed,'sentinel'),selections=choices(seed),deepCatalogue=True,
-            colours=coating.pick(seed),
-            flightEmitters=list(emit.flight(appearance.meshes(seed))))
-    return dict(row,build=build,address=key)
-if __name__=='__main__':
+    if op=='appearance' and set(q)=={'op','seed'}:
+        seed=_seed(q['seed'])
+        return dict(g.describe(descriptor,seed),colours=coating.pick(seed))
+    if op in ('structure','paint') and set(q)=={'op','seeds'}:
+        seeds=q['seeds']
+        if not isinstance(seeds,list) or not 1<=len(seeds)<=256:
+            raise ValueError('batch size')
+        resolve=coating.pick if op=='paint' else lambda seed:g.describe(descriptor,seed)
+        return dict(items=[(value, resolve(_seed(value))) for value in seeds])
+    if op in ('bioCatalogue','bioStructure','bioPaint','bioBatch','bioDesign','bioMesh'):
+        import bioparts
+        if op=='bioCatalogue' and set(q)=={'op'}:
+            return bioparts.catalogue()
+        if op in ('bioStructure','bioPaint','bioBatch') and set(q)=={'op','seeds'}:
+            seeds=q['seeds']
+            if not isinstance(seeds,list) or not 1<=len(seeds)<=256:
+                raise ValueError('batch size')
+            resolve={'bioStructure':bioparts.structure,'bioPaint':bioparts.paint,
+                     'bioBatch':bioparts.appearance}[op]
+            return dict(items=[(value,resolve(_seed(value))) for value in seeds])
+        if op=='bioDesign' and set(q)=={'op','selections','colours'}:
+            return bioparts.design(q['selections'],q['colours'])
+        if op=='bioMesh' and set(q)-{'seed'}=={'op','selections','colours','flying'}:
+            import biomesh
+            if type(q['flying']) is not bool:
+                raise ValueError('pose')
+            seed=_seed(q['seed']) if q.get('seed') is not None else None
+            return biomesh.packet(q['selections'],q['colours'],q['flying'],seed)
+    raise ValueError('bad asset request')
+
+
+def main():
+    check=Manifest(sys.modules[__name__])
     for line in sys.stdin:
         try:
             with contextlib.redirect_stdout(sys.stderr):
-                out=json.dumps(serve(json.loads(line)),allow_nan=False,separators=(',',':'))
+                q=json.loads(line)
+                if q.get('op') in ('mesh','bioMesh'):
+                    preview.prepare_model(sys.modules[__name__])
+                check.validate()
+                out=json.dumps(serve(q),allow_nan=False,separators=(',',':'))
         except Exception as e:
             out=json.dumps(dict(error=type(e).__name__))
         print(out,flush=True)
+
+if __name__=='__main__':
+    main()

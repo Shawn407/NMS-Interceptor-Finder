@@ -138,8 +138,9 @@ def live_check():
             assert not list(Path(tmp).iterdir())
             h=first['hit']
             again=api(dict(action='locate',portal=h['portal']))
-            assert all(h[k]==again[k] for k in ('seed','biome','jetCount','selections','colours','tier'))
-            print('盲盒',first['done'],h['portal'],h['biome'],h['jetCount'],flush=True)
+            assert all(h[k]==again[k] for k in ('seed','biome','selections','colours','tier'))
+            assert 'jetCount' not in h
+            print('盲盒',first['done'],h['portal'],h['biome'],flush=True)
             api(dict(action='luckyCollect',ticket=ticket))
             assert api(dict(action='library'))['items'][0]['seed']==h['seed']
             second=api(dict(action='lucky'))['ticket']

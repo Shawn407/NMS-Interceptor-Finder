@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "name": "坦克腿三喷",
+  "name": "极简坦克腿",
   "galaxy": 0,
   "shipType": "sentinel",
   "design": {
@@ -20,8 +20,7 @@
   },
   "filter": {
     "must": [
-      "landing.tank",
-      "jets.3"
+      "landing.tank"
     ],
     "absentGroups": [
       "wing.upperSurface",

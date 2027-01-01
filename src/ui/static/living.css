@@ -1,0 +1,250 @@
+/* Shared ship control and strict orthogonal layouts */
+#shipType{width:124px;flex:none;background:#28211c;border-color:#66452e;color:#ffbf8e;font-weight:600;padding-inline:7px}
+header nav{margin-left:clamp(0px,1.2vw,20px)}
+@media(max-width:1599px){
+ header{gap:8px;padding-inline:16px}
+ header nav{margin-left:4px}
+ header nav button{padding-inline:11px}
+ #freeNotice span{display:none}
+}
+@media(min-width:821px) and (max-width:1320px){
+ header{gap:6px;padding-inline:10px}
+ header nav{margin-left:0}
+ header nav button{font-size:13px;padding-inline:8px}
+ header strong{white-space:normal;font-size:12px;max-width:100px;letter-spacing:.08em}
+ #shipType{width:110px;font-size:12px}
+ .badge{font-size:11px;padding-left:7px}
+}
+@media(min-width:821px) and (max-width:1100px){
+ header>svg{display:none}
+ header strong{font-size:11px;max-width:82px}
+ #openGithub{font-size:0;gap:0}
+ #freeNotice{font-size:11px}
+ header nav button{padding-inline:5px}
+}
+@media(max-width:920px){
+ header strong{display:none}
+ #shipType{width:105px;font-size:12px}
+ #freeNotice{padding-inline:4px}
+ header{gap:4px}
+}
+#luckyFilter,#bioLuckyFilter{min-width:0}
+#luckyFilter{margin-bottom:7px}
+#luckyFilter label,#bioLuckyFilter label,.bioGuide summary{cursor:pointer}
+.shapeOptions{display:grid;gap:4px;grid-template-columns:repeat(3,minmax(0,1fr));padding:7px 0 1px}
+.shapeOptions label{display:flex;align-items:center;background:#1b1f26;border:1px solid var(--line);border-radius:5px;font-size:12px;white-space:nowrap;padding:5px 2px;justify-content:center}
+.shapeOptions label:has(:checked){color:#ffc999;background:#36291f;border-color:#775236}
+.shapeOptions input[type=checkbox]{width:12px;height:12px;margin-right:3px}
+.siteSummary{padding-top:10px;border-top:1px solid var(--line);margin-top:12px}
+.siteSummary .scGrid{max-width:345px}
+.siteSummary .bioLine b{color:var(--a)}
+.siteSummary .bioLine code{font-size:16px}
+.siteSummary .scGrid i{height:18px}
+@media(max-width:900px){#luckyFilter{grid-column:1/-1;margin:0}.shapeOptions{max-width:380px;grid-template-columns:repeat(5,1fr)}}
+
+.bioPage,#bioArchive,#bioCompareDialog,.siteSummary{--mono:Consolas,"Cascadia Mono",monospace;font-variant-numeric:tabular-nums}
+.bioPage{max-width:1520px;padding:20px clamp(18px,3.1vw,50px) 38px}
+.bioBar,.bioLine,.bioTitle,.bioTabs,.bioTools,.bioRun,.bioLuckyArea,.bioPager,.bioRule,.bioColours,.bioChip{display:flex;align-items:center;gap:8px}
+.bioTitle{gap:16px;flex-wrap:wrap;margin:4px 0 16px;color:var(--muted);font-size:13px}
+.bioTitle h2,.bioTitle h3{color:var(--text)}
+.bioTitle h2{font-size:21px;letter-spacing:.025em}
+.bioTitle label,.bioPager{display:flex;align-items:center;gap:8px;margin-left:auto;white-space:nowrap}
+.bioTitle select{width:184px;font-size:13px}
+.bioLine{justify-content:space-between;flex-wrap:wrap}
+.bioCopy{background:transparent;color:var(--muted);min-height:29px;padding:3px 9px;font-size:12px}
+.bioEmpty{grid-column:1/-1;padding:36px 10px;margin:0;text-align:center;border:1px dashed #383d46;border-radius:7px}
+.bioTabs button{background:none;border:0;border-radius:0;min-height:44px;font-size:14px;color:#b7bec8}
+.bioTabs button[aria-pressed=true]{color:var(--a);box-shadow:inset 0 -2px var(--amber);background:#262429}
+.bioStage{background:var(--studio);position:relative;min-width:0;min-height:0;overflow:hidden;isolation:isolate}
+.bioStage .stageLabel{left:20px;right:20px;top:17px;gap:14px}
+.bioStage .stageLabel span{color:#dbdfe6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bioNote{position:absolute;left:10%;right:10%;text-align:center;top:43%;pointer-events:none;color:#ecbf93}
+.bioTools{position:absolute;bottom:15px;left:18px;right:18px;justify-content:center;pointer-events:none;color:#c2c8d2;font-size:12px}
+.bioTools select,.bioTools button,.bioStage .stageLabel button{pointer-events:auto;background:#171a20dd;color:var(--text);border-color:#4a4e55;min-height:32px;padding:3px 10px;font-size:13px}
+.bioTools select{width:102px}
+.bioTools span{margin-left:8px}
+#bioWorkshop{display:grid;height:calc(100dvh - var(--header));max-width:none;grid-template-columns:minmax(0,1fr) var(--right);grid-template-rows:auto minmax(0,1fr);padding:0}
+.bioBar{grid-column:1/-1;min-height:59px;padding:10px 22px;border-bottom:1px solid var(--line);background:#111318;flex-wrap:wrap}
+#bioPreset{width:130px}
+#bioName{width:clamp(120px,16vw,250px);font-size:13px;min-height:35px}
+.bioAside{background:var(--card);border-left:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+#bioSteps{border-bottom:1px solid var(--line);gap:0}
+#bioSteps button{flex:1;min-height:51px;font-weight:600}
+.bioScroll{padding:17px;overflow:auto;overscroll-behavior:contain}
+#bioTree,#bioOptions{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#bioTree button,#bioOptions button{white-space:normal;padding:6px 10px;text-align:left;background:#1c2027;border-color:#292e37}
+#bioTree button{min-height:53px}
+#bioTree span,#bioTree small{display:block}
+#bioTree small{margin-top:3px;font-size:12px}
+#bioTree button:hover,#bioOptions button:hover{border-color:#7c858f}
+#bioTree button.on,#bioOptions button.on{border-color:#ae6737;color:#ffbe8f;background:#352920}
+#bioSlot{font-size:16px;margin:18px 0 9px}
+#bioTree:empty+#bioSlot{margin-top:0}
+#bioOptions button{font-size:14px;min-height:42px}
+#bioOptions.palette button{font-size:12px;display:flex;align-items:center;gap:9px}
+#bioOptions i,#bioTree i,.bioChip i{display:inline-block;flex:none;border-radius:4px;border:1px solid #ffffff29;width:20px;height:20px}
+#bioOptions i{width:26px;height:26px}
+#bioTree i{width:14px;height:14px;vertical-align:-2px;margin-right:5px}
+#bioRules p,#bioSummary p{font-size:13px;margin:13px 0}
+#bioRules,#bioSummary{margin-top:13px}
+#bioSummary .row{margin-top:12px}
+.bioRule{padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.bioRule b{white-space:nowrap;color:var(--a);font-size:12px}
+.bioRule span{flex:1}
+.bioRule button{padding:2px 7px;font-size:12px;min-height:27px;background:none}
+.bioBottom{display:grid;padding:12px 17px 16px;border-top:1px solid var(--line);gap:10px}
+#bioRuleCount{font:13px/1.4 "Microsoft YaHei UI",sans-serif;color:#d9dfeb}
+.bioBottom button{min-height:40px}
+.bioConsole{display:grid;grid-template-columns:clamp(326px,32%,422px) minmax(0,1fr);border:1px solid var(--line);border-radius:7px;overflow:hidden;background:var(--card)}
+.bioConfig,.bioAddress{padding:16px 20px;display:flex;flex-direction:column;gap:12px}
+.bioConfig{gap:9px;min-width:0}
+.bioConfig h3{font-size:16px}
+#bioMode{gap:4px;margin-top:3px}
+#bioMode button{background:transparent;padding:5px;min-height:32px}
+#bioMode [aria-pressed=true]{background:#352920;color:#ffc493;border-color:#975f39}
+#bioMode b{display:inline-block;font:600 18px/1 var(--mono);vertical-align:-1px}
+#bioStopRule,#bioDimension{padding-inline:7px}
+.bioConfig :is(select,input),.bioAddress select,.bioRun select{display:block;margin-top:5px}
+#bioEdit{padding:0;min-height:22px;background:none;border:none;color:var(--a)}
+#bioConditions{overflow:auto;max-height:94px}
+#bioConditions .bioRule{padding:4px 0}
+#bioHint{font-size:12px;line-height:1.55;min-height:3.1em}
+@media(min-width:821px) and (max-height:780px){
+ .bioConfig{padding-block:12px;gap:7px}
+ #bioConditions{max-height:75px}
+}
+.bioScan{display:grid;grid-template-rows:minmax(240px,1fr) auto;min-width:0;border-left:1px solid var(--line)}
+.bioLuckyArea{padding:16px 20px;gap:15px;border-top:1px solid var(--line);justify-content:space-between;flex-wrap:wrap}
+.bioLuckyArea h3{font-size:16px}
+#bioLucky{border-color:#875531;color:#ffbf91;background:#352920;min-height:40px}
+#bioLucky:hover:enabled{background:#473325}
+#bioLuckyFilter:has(:checked){min-width:190px}
+.bioRun{background:#191d25;border-radius:7px;margin-top:12px;padding:11px 19px;gap:12px}
+.bioRun label{width:clamp(185px,25%,330px);min-width:0}
+#bioProgress{flex:1;min-width:0;font-size:13px;line-height:1.75;color:#d4dbe6}
+#bioRates{display:flex;align-items:baseline;gap:clamp(10px,2vw,30px);color:var(--muted);font-size:12px;flex-wrap:wrap;row-gap:0}
+#bioRates span{white-space:nowrap}
+#bioRates strong{display:inline-block;font:600 14px var(--mono);color:#f6f7fb;min-width:6ch;text-align:right}
+#bioRates #bioThreads{min-width:2ch}
+#bioThreads.warn{color:var(--warn)}
+#bioHits [data-tier=purple]{color:#d2afe9}
+#bioHits [data-tier=gold]{color:#ffca86}
+#bioHits [data-tier=rainbow]{color:#a2dfce}
+#bioProgress progress{display:block;width:100%;height:5px;background:#303640;border:none;margin-top:7px}
+#bioProgress progress::-webkit-progress-bar{background:#303640}
+#bioProgress progress::-webkit-progress-value{background:var(--amber);transition:width .2s linear}
+#bioProgress progress:indeterminate::-webkit-progress-bar{background:linear-gradient(to right,transparent,#de925d,transparent) 0 0 / 36% 100% no-repeat #303640;animation:bioSweep 2.6s ease-in-out alternate infinite}
+@keyframes bioSweep{to{background-position:100% 0}}
+@media(prefers-reduced-motion:reduce){#bioProgress progress:indeterminate::-webkit-progress-bar{animation:none;background-position:center}}
+
+.bioCoordinates{display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,29%);background:var(--card);border:1px solid var(--line);border-radius:7px}
+.bioCoordinates section{padding:17px 22px}
+.bioAddress{border-left:1px solid var(--line);justify-content:center;gap:10px}
+.bioAddress strong{font-size:16px}
+.bioAddress span{font-size:13px;color:var(--muted)}
+#bioCode{font:600 16px var(--mono);letter-spacing:.09em}
+#bioSlots,#bioKeys{display:grid;gap:6px;grid-template-columns:repeat(8,minmax(0,1fr))}
+#bioSlots{grid-template-columns:repeat(12,minmax(0,1fr));margin-bottom:13px}
+#bioSlots button,#bioKeys button{display:flex;align-items:center;gap:6px;justify-content:center;padding:0;font:13px var(--mono)}
+#bioSlots button{flex-direction:column;color:#939daa;height:58px;gap:0;background:#12161c}
+#bioSlots button[data-glyph],#bioKeys b{color:var(--a)}
+#bioSlots button.next{background:#372b23;border-color:var(--amber)}
+#bioKeys button{height:51px;background:#232731;border-color:transparent}
+#bioSlots button:hover,#bioKeys button:hover{border-color:#b36d3c;background:#302822}
+#bioSlots img,#bioSlots svg,#bioKeys img,#bioKeys svg{max-width:40px;width:100%;height:36px;object-fit:contain}
+#bioKeys img,#bioKeys svg{width:43%}
+#bioSlots svg,#bioKeys svg{fill:none;stroke:currentColor;stroke-width:2.5;stroke-linejoin:round}
+#bioKeys span{display:grid;gap:4px;font-size:14px}
+#bioKeys small{font:11px "Microsoft YaHei UI",sans-serif;color:#c4cbd6}
+#bioLocate,#bioStop{min-height:42px;font-size:15px}
+.egg{padding:13px 0 14px;display:flex;align-items:center;gap:14px 22px;flex-wrap:wrap}
+.bioGuide summary{color:#ffbd8a;font-size:14px}
+.bioGuide summary span{color:#c4cad3;margin-left:12px;font-size:12px}
+.bioGuide[open]{flex-basis:100%}
+.bioGuide ol{font-size:14px;line-height:1.95;color:#d8dfe8;padding-left:24px;margin:9px 0}
+.bioLimitNote{font-size:12px}
+#bioTabs{gap:1px;flex-wrap:wrap}
+#bioTabs button{font-size:13px;display:flex;align-items:center;gap:6px;padding-inline:11px;min-height:39px}
+#bioTabs b{padding:3px 6px;min-width:24px;background:#272d35;font:13px var(--mono);border-radius:3px}
+.bioPager button{font-size:12px;min-height:30px;padding:3px 9px}
+.bioPager small{font:13px var(--mono);min-width:65px;text-align:center}
+
+.bioCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,332px),1fr));gap:13px;align-items:stretch}
+.bioCard{border:1px solid var(--line);border-top:2px solid #4d515a;background:var(--card);border-radius:7px;padding:13px 15px;cursor:pointer;display:flex;flex-direction:column;gap:8px;min-width:0}
+.bioCard:hover{border-color:#767b86}
+.bioCard[data-shape=square]{border-top-color:var(--amber);background:linear-gradient(#2e251e,#181a20 38%)}
+.bioCard .bioLine:first-child b,#bioArchive .archiveBar>b,.bioCard .bioLine:first-child span{color:#ffc58d}
+.bioCard .bioLine:first-child small{margin-left:auto}
+.bioCard p{color:#c2cad6;font-size:13px;margin:0;line-height:1.65}
+.bioLine strong{font:600 16px var(--mono)}
+.bioCard code,.bioSeed{font:13px var(--mono)}
+.bioCard .scGrid{margin:0 0 5px;width:100%}
+.bioCard .scGrid i{height:17px}
+.bioCard .bioLine:last-child{border-top:1px solid var(--line);padding-top:10px;margin-top:auto}
+.bioCard button{min-height:30px;font-size:12px}
+.bioPreview{flex:1;color:#ffbe89;background:#352920;border-color:#735139}
+.bioChip{gap:5px;line-height:1.4;font-size:12px;color:#d5dce6;white-space:nowrap}
+.bioColours{gap:7px 11px;flex-wrap:wrap}
+.bioChip i{height:15px;width:15px}
+#bioBlueprints,#bioProjects{margin-bottom:24px}
+#bioProjectPage .projectItem small{display:block;margin-top:4px}
+#bioArchive{width:min(980px,96vw);max-height:94dvh;overflow:auto;padding:0;background:#151820;--field:var(--studio)}
+#bioArchive:has(.luckyScan){width:min(450px,94vw)}
+#bioArchive .archiveDetail{border-bottom:1px solid var(--line)}
+#bioArchive .archiveDetail p{font-size:13px;margin:8px 0}
+#bioArchive .egg{padding:11px 18px;gap:6px}
+#bioArchive .archiveStage{background:var(--studio);height:clamp(235px,37vh,470px)}
+#bioArchive .archiveParts strong{color:#ffbc81}
+#bioCompareDialog{width:min(1320px,96vw)}
+#bioCompareDialog .viewport{position:relative}
+#bioCompareDialog .row p{font-size:13px}
+#bioCompareDialog .bioLine small{margin-right:auto}
+@media(min-width:821px){
+ #setupPanel:not([hidden])~#bioWorkshop{height:calc(100dvh - var(--header) - var(--setupHeight))}
+}
+@media(max-width:1210px){
+ #bioTabs button{font-size:12px;padding-inline:5px;gap:4px}
+ .bioPage{padding:15px}
+ .bioLuckyArea{gap:9px;flex-wrap:wrap}
+ .bioLuckyArea h3{font-size:14px}
+ .bioLuckyArea>div:first-child small{display:none}
+ .bioRun{gap:7px;padding:9px 12px}
+ .bioTitle{gap:8px}
+}
+@media(max-width:1000px){
+ #bioKeys small{display:none}
+ .bioCoordinates section{padding:12px}
+ #bioKeys button{gap:1px}
+ .bioTools span{display:none}
+ .bioBar{gap:5px;padding:8px}
+ .bioBar button{padding-inline:6px}
+ .bioTitle label{margin-left:0}
+ .bioTitle>span{display:none}
+ .bioCards{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+ #bioProgress{font-size:12px}
+ .bioRun button{padding-inline:9px}
+ #bioRates{gap:9px}
+ #bioRates strong{font-size:13px}
+}
+@media(max-width:820px){
+ #bioWorkshop,.bioConsole,.bioCoordinates{display:block;height:auto}
+ #bioStudio{height:50dvh;min-height:295px}
+ .bioAside{display:block}
+ .bioAddress{border-top:1px solid var(--line);border-left:0}
+ .bioRun{flex-wrap:wrap}
+ .bioRun label{width:100%}
+ #bioProgress{flex-basis:100%}
+ #bioRates{row-gap:0}
+ .bioRun button{flex:1}
+ .bioPager{margin-left:0}
+ .bioCards{grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr))}
+}
+@media(max-width:580px){
+ #bioKeys{grid-template-columns:repeat(4,minmax(0,1fr))}
+ #bioSlots{grid-template-columns:repeat(6,minmax(0,1fr))}
+ .bioCoordinates .scEntry{flex-wrap:wrap}
+ #bioCode{flex:1}
+ #bioCode+button{margin-left:auto}
+ .bioGuide summary span{display:block;margin:5px 0}
+ #bioCompareDialog .row{display:grid;grid-template-columns:minmax(0,1fr)}
+}

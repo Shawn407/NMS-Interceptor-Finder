@@ -1,4 +1,4 @@
-"""Source and licence materials for the separate dependency bundle only."""
+"""Build-only pins and third-party notices for the offline workshop runtime."""
 from hashlib import sha256
 from http.client import HTTPException
 from io import BytesIO
@@ -8,19 +8,36 @@ from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 from zipfile import ZipFile
 
-from src.adapters.offline import specs
+_PYPI = 'https://files.pythonhosted.org/packages/'
+WHEELS = (
+    (_PYPI + '48/1d/aeee1f52708337ff427aefb5b69e9eb32f78c03cae4bfdaa6c3740fe0d0a/'
+     'numpy-2.6.0-cp314-cp314-win_amd64.whl', 14277821,
+     '5b527e3b2b601d6c9cd38ff18bdc06c8a78f22d79f2c691044d0e21302c57774'),
+    (_PYPI + '50/e2/7ad17747517e4c813dca78257d6bb593466f8231baf1384bc98d92745edb/'
+     'pillow-13.0.0-cp314-cp314-win_amd64.whl', 7281830,
+     'f7cbb7a64e7ec664775195e4f81923bc8a93d9451b963f844e59118f63147a7a'),
+    (_PYPI + '54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/'
+     'pefile-2024.8.26-py3-none-any.whl', 74766,
+     '76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f'),
+    (_PYPI + 'd2/44/bccca4a906866d880cb4adb0b5e7c1c3e40bf20a217138563f76a4b9455c/'
+     'zstandard-0.26.0-cp314-cp314-win_amd64.whl', 554059,
+     'df8111f0f6c215fd9adc7dca90249d72a6e01d34b190f0ee0f49d04cdab23e8e'),
+    (_PYPI + '18/2c/8332080fd293f8337779a440b3a143f85e374311705d243439a3349b81ad/'
+     'lz4-4.4.5-cp314-cp314-win_amd64.whl', 101497,
+     '92159782a4502858a21e0079d77cdcaade23e8a5d252ddf46b0652604300d7be'),
+    (_PYPI + 'b7/27/d7083386d8c91ca250e8f29b7c3dc82bac37f8a0bf8f836e197514148f3f/'
+     'hgpaktool-1.1.3-py3-none-any.whl', 24212,
+     '9b628ab7117ddb31941fbaccc3bfc0808a93e696359fb05d47d3cea2736feba4'),
+)
 
 
-CACHE = Path(__file__).resolve().parents[1] / 'dist' / 'offline_pack' / '.cache'
+CACHE = Path(__file__).resolve().parents[1] / 'dist' / 'build-cache'
 # A version change requires checking bundled libraries and source archives again.
 REVIEWED = {
-    'unicorn': '2.1.4', 'numpy': '2.6.0', 'pillow': '13.0.0', 'pefile': '2024.8.26',
+    'numpy': '2.6.0', 'pillow': '13.0.0', 'pefile': '2024.8.26',
     'zstandard': '0.26.0', 'lz4': '4.4.5', 'hgpaktool': '1.1.3',
 }
 SDISTS = {
-    'unicorn-2.1.4': (
-        'b2/1b/b4248aa8422e86de690cf8e85cf8feae4c33405a097d1ebe71570bdaa6f5',
-        2900334, '00567a70e323f749b419cd86bee4f9115beab7ebba32194581c090cbb7c59cff'),
     'lz4-4.4.5': (
         '57/51/f1b86d93029f418033dddf9b9f79c8d2641e7454080478ee2aab5123173e',
         172886, '5f0b9e53c1e82e88c10d7c180069363980136b9d7a8306c4dca4f760d60c39f0'),
@@ -28,36 +45,11 @@ SDISTS = {
         'a9/ba/74dc874b4da1f85dd007ab39aa8e3d740638c7f23b771241b91dc55fbff9',
         730858, 'f8512a3ab00919f3a0352a02478b342bf33f6e71909a07e68a30a87b16c96471'),
 }
-# Files from the matching source tag omitted from the Python source distribution.
-UPSTREAM = {
-    'licenses/unicorn/COPYING.LGPL2': (
-        'COPYING.LGPL2', 25383, 'b7993225104d90ddd8024fd838faf300bea5e83d91203eab98e29512acebd69c'),
-    'sources/unicorn/COMPILE.md': (
-        'docs/COMPILE.md', 4371, '3a38d397d8dbd8ac5e3d44ed007c97aafc48998e3b32a1b08409ad3cd33a621d'),
-    'sources/unicorn/const_generator.py.txt': (
-        'bindings/const_generator.py', 12117, '875ec5387b60409416ac54bdd4a630fed338dd69a0d51e7463733652df18b36d'),
-}
-NOTES = """独立第三方组件与许可
+NOTES = """工坊运行库许可与署名
 
-本包只汇集各上游发布的原始轮包和相关材料。各项权利及责任以其各自许可为准。
-本项目原创部分的非商业限制不适用于这些第三方组件。转载时请一并保留完整的
-licenses、sources、wheels 目录及校验清单。安装器仅加载与内置清单相符的轮包。
-
-Unicorn 核心采用 GPLv2。Python 包的 BSD 元数据不替代核心许可。接口头文件
-另有 LGPL2 标识。许可、上游署名与 QEMU 声明位于 licenses/unicorn。
-保留未经修改的 PyPI 同版完整源码归档 sources/unicorn-2.1.4.tar.gz。
-其中 src 包含核心、QEMU、接口头文件、CMakeLists.txt 及 MSVC 构建配置。
-Python 绑定和打包脚本位于 unicorn、setup.py 和 pyproject.toml。
-原生库构建说明见 sources/unicorn/COMPILE.md。以解压后的 src 目录为工作目录，
-在装有 CMake 和 Visual Studio 的 x64 开发者终端中可以使用以下命令。
-cmake -S . -B build -A x64 -DUNICORN_BUILD_TESTS=off
-cmake --build build --config Release
-附带的常量生成器原文为 bindings/const_generator.py，存放时追加了 .txt。
-提供的是上游同版本源码和构建材料，未验证编译产物逐字节相同。
-https://github.com/unicorn-engine/unicorn/tree/2.1.4
-https://opensource.org/license/gpl-2-0
-
-其余组件的许可原文保留在各自轮包中，并另列在 licenses 下。
+主程序只随附本地资源解析、矩阵计算、纹理转换所需的运行库及其许可。
+各组件按原许可提供，本项目的非商业限制不适用于这些组件。
+NumPy 的自动生成配置中已移除上游构建机的临时路径，仅影响构建信息展示。
 NumPy 的 OpenBLAS、LAPACK、GCC 运行库例外和微软运行库条款见其 LICENSE.txt。
 另附 Python lz4、zstandard 源码包所载原生库许可。Zstandard 选用 BSD 许可。
 Pillow 的附带库声明见其 LICENSE。感谢 FreeType 项目与独立 JPEG 小组。
@@ -71,7 +63,7 @@ All rights reserved. This software is based in part on the work of the Independe
 def _material(filename, urls, size, digest):
     """Use only pinned bytes. An interrupted download cannot seed the cache."""
     if CACHE.resolve() != CACHE:
-        raise ValueError('组件构建缓存位置异常')
+        raise ValueError('构建缓存位置异常')
     CACHE.mkdir(parents=True, exist_ok=True)
     path = CACHE / filename
     if path.exists():
@@ -96,7 +88,7 @@ def _material(filename, urls, size, digest):
         finally:
             temp.unlink(missing_ok=True)
         return data
-    raise ValueError(f'构建材料下载或校验失败，未生成缺少材料的组件包。请重试 {filename}。')
+    raise ValueError(f'构建材料下载或校验失败，未生成缺少材料的桌面包。请重试 {filename}。')
 
 
 def _source(name):
@@ -109,39 +101,25 @@ def _source(name):
     return _material(filename, urls, size, checksum)
 
 
-def _unicorn(docs, wheel):
-    name = 'unicorn-2.1.4'
-    data = _source(name)
-    docs['sources/' + name + '.tar.gz'] = data
-    with tarfile.open(fileobj=BytesIO(data), mode='r:gz') as source:
-        def read(path):
-            return source.extractfile(name + '/' + path).read()
-        for path in ('setup.py', 'pyproject.toml', 'src/uc.c', 'src/CMakeLists.txt',
-                     'src/msvc/config-host.h', 'src/qemu/target/i386/translate.c'):
-            if not read(path):
-                raise ValueError('Unicorn 构建材料不完整')
-        # Check binding sources and public interfaces against this Windows wheel.
-        with ZipFile(BytesIO(wheel)) as archive:
-            for n in archive.namelist():
-                if n.endswith(('.py', '.h')):
-                    src = read(n.replace('unicorn/include/', 'src/include/'))
-                    if src.replace(b'\r\n', b'\n') != archive.read(n).replace(b'\r\n', b'\n'):
-                        raise ValueError('Unicorn 绑定或接口与源码不一致')
-        for path in ('AUTHORS.TXT', 'CREDITS.TXT', 'qemu/LICENSE', 'qemu/COPYING.LIB'):
-            docs['licenses/unicorn/' + path] = read('src/' + path)
-        # Identical to COPYING at the root of the upstream 2.1.4 tag.
-        docs['licenses/unicorn/COPYING'] = read('src/qemu/COPYING')
-    for key, (path, size, digest) in UPSTREAM.items():
-        urls = ('https://raw.githubusercontent.com/unicorn-engine/unicorn/2.1.4/' + path,
-                'https://cdn.jsdelivr.net/gh/unicorn-engine/unicorn@2.1.4/' + path)
-        docs[key] = _material(path.rsplit('/', 1)[-1], urls, size, digest)
+def specs():
+    return {s[0].rsplit('/', 1)[-1]: s for s in WHEELS}
+
+
+def dependencies():
+    """Fetch pinned build inputs only. No player-side pip or wheel installer."""
+    results = {}
+    for name, (url, size, digest) in specs().items():
+        urls = [url, url.replace(_PYPI, 'https://pypi.tuna.tsinghua.edu.cn/packages/'),
+                url.replace(_PYPI, 'https://mirrors.aliyun.com/pypi/packages/')]
+        results[name] = _material(name, urls, size, digest)
+    return results
 
 
 def materials(wheels=None):
-    """Return additional distribution documents. None go into the app or engine."""
+    """Copy original license documents, including dependencies of native extensions."""
     expected = specs()
     if wheels is None:
-        wheels = {n: (CACHE / n).read_bytes() for n in expected}
+        wheels = dependencies()
     versions = dict(n.split('-')[:2] for n in wheels)
     if versions != REVIEWED or set(wheels) != set(expected):
         raise ValueError('请核对组件版本及对应许可材料')
@@ -151,9 +129,6 @@ def materials(wheels=None):
         _, length, digest = expected[name]
         if len(data) != length or sha256(data).hexdigest() != digest:
             raise ValueError('组件校验失败，无法核对许可')
-        if package == 'unicorn':
-            _unicorn(docs, data)
-            continue
         with ZipFile(BytesIO(data)) as z:
             prefix = f'{package}-{versions[package]}.dist-info/'
             for entry in z.namelist():
@@ -168,6 +143,9 @@ def materials(wheels=None):
             docs[f'licenses/lz4/{part}.txt'] = source[:source.index(b'*/')+2]
     with tarfile.open(fileobj=BytesIO(_source('zstandard-0.26.0')), mode='r:gz') as t:
         docs['licenses/zstandard/zstd.txt'] = t.extractfile('zstandard-0.26.0/zstd/LICENSE').read()
+    for package in REVIEWED:
+        if not any(k.startswith('licenses/' + package + '/') for k in docs):
+            raise ValueError('缺少运行库许可文件')
     refs = ''.join(f'https://pypi.org/project/{p}/{v}/\n' for p, v in REVIEWED.items())
     docs['licenses/README.txt'] = (NOTES + refs).encode('utf-8-sig')
     return docs

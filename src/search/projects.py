@@ -5,17 +5,26 @@ from .sampler import Sampler
 from .verify import BIOMES, SPECIAL, ecology_proven, parse, reward, stale_hit, tier, verify
 if __package__.startswith('src.'):
     from ..core.guidance import hard_count
-    from ..core.match import ranked, evidence, match
+    from ..core.match import ranked, evidence, match, effective_rule
 else:
     from core.guidance import hard_count
-    from core.match import ranked, evidence, match
+    from core.match import ranked, evidence, match, effective_rule
 
 
 def _display_hit(hit,stale):
     # Older favorites contain a score but no preference breakdown. Keep the
     # saved score without inventing which individual preferences were met.
     result=dict(hit,stale=stale,buildStale=stale,tier=tier(hit.get('score')))
-    result.setdefault('preferences',[])
+    previous=result.setdefault('preferences',[])
+    if previous:
+        # A favourite is a snapshot. Strip retired criteria from the view
+        # and recalculate the available breakdown without rewriting the DB.
+        prefs=effective_rule(dict(prefer=previous))['prefer']
+        if len(prefs)!=len(previous):
+            total=sum(p['weight'] for p in prefs)
+            met=sum(p['weight'] for p in prefs if p.get('met') is True)
+            score=met/total if total else None
+            result.update(preferences=prefs,score=score,tier=tier(score))
     if not stale and ecology_proven(hit):
         result['biomeNames']={k:BIOMES[v] for k,v in hit['biomes'].items()}
         result['biomeName']=BIOMES[hit['biome']]
@@ -64,6 +73,8 @@ class Projects:
         self.library=library
         self.workshop=workshop
         self.source=source
+        self.catalogue=(getattr(source.model,'catalogue_index',None)
+                        or getattr(source.model,'rows',None))
         self.store=store
         self.jobs=jobs
         self.lock=RLock()
@@ -75,7 +86,7 @@ class Projects:
         current=[]
         history=[]
         for hit in record['hits'][-100:]:
-            facts=evidence(hit,getattr(self.source.model,'rows',None))
+            facts=evidence(hit,self.catalogue)
             ok,score=match(doc['filter'],facts)
             stale=self.stale(hit,record.get('identity'))
             status={True:'matched',False:'rejected',None:'unknown_evidence'}[ok]
@@ -98,7 +109,7 @@ class Projects:
         if data['errors'] or data['invalid']:
             raise ValueError('请先处理设计中的冲突和失效项')
         self.source.require()
-        rules=data['doc']['filter']
+        rules=effective_rule(data['doc']['filter'])
         hard=set(rules['must']+rules['exclude']+rules['absentGroups'])
         missing=hard.intersection(getattr(self.source.provider,'unsupported',()))
         if missing:
@@ -108,17 +119,29 @@ class Projects:
     def __call__(self,payload):
         action=payload['action']
         pid=payload.get('id')
+        if action.startswith('bio') and getattr(self,'living',None):
+            return self.living(payload)
         if action=='capabilities':
-            return dict(self.source.info(),scReady=self.locator is not None)
+            pool=getattr(self.source.provider,'pool',None)
+            return dict(self.source.info(),scReady=self.locator is not None,
+                        load=pool.connection.mode if pool else 'balanced')
+        if action=='setLoad':
+            pool=getattr(self.source.provider,'pool',None)
+            if not pool or set(payload)!={'action','load'}:
+                raise ValueError('需要先配置寻船引擎')
+            self.jobs.set_load(pool, payload['load'])
+            return dict(load=pool.connection.mode)
         if action in ('scCheck','scStart','scStatus','scCancel'):
             if self.locator is None:
                 raise ValueError('离线模式无法定位，请先接入匹配的本机只读资源')
             return self.locator(payload)
         if action in ('lucky','luckyStatus','luckyCancel','luckyCollect'):
-            if not self.lucky or set(payload)!=({'action'} if action=='lucky' else {'action','ticket'}):
+            expected={'action','shapes'} if action=='lucky' and 'shapes' in payload else (
+                {'action'} if action=='lucky' else {'action','ticket'})
+            if not self.lucky or set(payload)!=expected:
                 raise ValueError('盲盒请求无效')
             if action=='lucky':
-                return self.lucky.start()
+                return self.lucky.start(payload['shapes']) if 'shapes' in payload else self.lucky.start()
             ticket=payload['ticket']
             if action=='luckyStatus':
                 return self.lucky.status(ticket)
@@ -220,7 +243,7 @@ class Projects:
                             saved=dict(hit)
                             saved.setdefault('source',(row.get('identity') or [''])[0])
                             if not self.stale(hit,row.get('identity')):
-                                facts=evidence(hit,getattr(self.source.model,'rows',None))
+                                facts=evidence(hit,self.catalogue)
                                 rule=row['doc']['filter']
                                 ok,score=match(rule,facts)
                                 if ok:

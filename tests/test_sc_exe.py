@@ -12,12 +12,13 @@ from time import monotonic
 
 from tests.test_cards import _lucky
 from tests.test_editor import until
-from tests.test_exe import Family, attach, close_window
+from tests.test_exe import Family, attach, close_window, wait
 
 
 ROOT = Path(__file__).resolve().parents[1]
 LAVA = '60A7997DFD2A'
 LUSH = '302FC6BB4403'
+ATLAS = '207A0292EFB6'
 TRUTH = [
     (1, '-42.038', '-152.675', 9, (2, 10)),
     (5, '-45.551', '-158.995', 10, (2, 1)),
@@ -120,25 +121,24 @@ def status(page, ticket):
     return page.evaluate("ticket=>api('scStatus',{ticket})", ticket)
 
 
-def worker_cpu(family):
-    """Measure real workers, excluding the zero-work virtualenv launcher."""
-    result = {}
-    for process, role in family.active().items():
-        if role in ('system','map'):
-            cpu = process.cpu_times()
-            result[role, process] = cpu.user + cpu.system
-    return result
+def cli_seconds(engine):
+    cpu = engine.cpu_times()
+    return cpu.user + cpu.system
 
 
 def scan(page, family, code, counts):
-    before = worker_cpu(family)
-    systems = family.stats()[0].get('system',0)
+    engine = family.engine()
+    page.evaluate("""()=> $('scStart').addEventListener('click',()=>{
+        window.scInitialValue=$('scProgress').value
+    },{once:true})""")
+    before = cli_seconds(engine)
     start = monotonic()
     ticket = launch(page)
-    # Compare hit counters, progress and button bounds across real UI updates.
-    values, poses = [], set()
+    # A warm native scan can finish before the first UI poll. Observe the
+    # whole scan, including the initial and final counters in that case.
+    values, poses = [page.evaluate('window.scInitialValue')], set()
+    assert values == [0]
     while monotonic() - start < 120:
-        page.wait_for_timeout(90)
         now, total, pose, stopped = page.evaluate("""()=>{
             const p=$('scProgress'), b=$('scStop')
             const pose=['scStart','scStop','scCode','scTabs','scProgress'].flatMap(id=>{
@@ -147,30 +147,26 @@ def scan(page, family, code, counts):
             })
             return [p.value,p.max,pose,!b.offsetWidth||b.disabled]
         }""")
-        if not stopped and 0 < now < total:
-            poses.add(tuple(pose))
-            if not values or values[-1]!=now:
-                values.append(now)
+        if values[-1]!=now:
+            values.append(now)
         if stopped:
+            elapsed = monotonic() - start
             packet = status(page,ticket)
-            if packet['state'] in ('failed','cancelled','done'):
-                break
+            break
+        poses.add(tuple(pose))
+        page.wait_for_timeout(25)
     else:
         raise AssertionError(('scan timeout',page.inner_text('#scStatus')))
     assert packet['state']=='done', packet.get('reason')
     assert packet['portal']==code
-    assert packet['scanned']==packet['total']==counts[0]
+    assert packet['scanned']==packet['total']==counts[0]==now==total
     assert [packet['counts'][key] for key in ('square','T','L','Z','I','trio')]==counts[1:]
-    elapsed = monotonic() - start
-    cpu = [(role,round(t-before.get((role,p),0),3)) for (role,p),t in worker_cpu(family).items()
-           if t-before.get((role,p),0) > .03]
+    assert family.engine() == engine
+    cpu = cli_seconds(engine) - before
     print('scan',code,packet['scanned'],packet['counts'],'backend seconds',packet['elapsed'],
-          'UI seconds',round(elapsed,3),'allocated system workers',systems,
-          'worker CPU seconds',cpu,'positions',len(poses),
-          'progress',values,flush=True)
-    assert values==sorted(values) and len(values)>1 and len(poses)==1, poses
-    # A borrowed map worker can join the system worker on low-memory hosts.
-    assert systems > 0 and len(cpu) >= 2
+          'UI seconds',round(elapsed,3),'CLI pid',engine.pid,'CPU seconds',round(cpu,3),
+          'positions',len(poses),'progress',values,flush=True)
+    assert values==sorted(values) and len(values)>1 and len(poses)<=1, (values,poses)
     tabs = page.locator('#scTabs button')
     assert tabs.count()==6
     assert tabs.locator('b').all_text_contents()==[str(n) for n in counts[1:]]
@@ -288,29 +284,33 @@ def edge(pw, url, errors):
 def cancellation(page, family):
     page.fill('#scCode',LAVA)
     ready(page,LAVA,'熔岩')
-    workers = family.active()
+    engine = family.engine()
+    # Stop immediately after the real start click. Waiting for an intermediate
+    # poll first can miss an entire native scan on a fast machine.
+    page.evaluate("""()=> $('scStart').addEventListener('click',()=>{
+        if(!$('scStop').hidden)$('scStop').click()
+    },{once:true})""")
     ticket = launch(page)
-    until(page, "$('scProgress').value>0 && $('scProgress').value<$('scProgress').max", 45)
-    page.click('#scStop')
     until(page,"!$('scStart').disabled",15)
     packet = status(page,ticket)
-    assert packet['state']=='cancelled' and packet['scanned'] < packet['total']
+    assert packet['state']=='cancelled' and packet['scanned'] < 1747
+    family.idle('locator cancel')
+    assert not engine.is_running()
     page.wait_for_timeout(600)
     later = status(page,ticket)
     assert later['state']=='cancelled' and later['scanned']==packet['scanned']
-    # Cancellation returns a lease, not ownership of the shared warm pool.
-    assert set(family.active()) <= set(workers)
-    print('cancelled at',packet['scanned'],'no extra workers',flush=True)
+    print('cancelled at',packet['scanned'],'CLI exited',flush=True)
     ticket = launch(page)
-    until(page, "$('scProgress').value>0 && $('scProgress').value<$('scProgress').max", 45)
-    assert status(page,ticket)['state']=='running'
-    family.active()
+    wait(lambda: 'engine' in family.active().values(),10,'CLI did not restart')
+    assert family.engine() != engine
+    assert status(page,ticket)['state'] in ('checking','preparing','running')
 
 
-def desktop_check():
+def desktop_check(*, package=None):
     from tests.live import desktop_tools
     from scripts.package import NAME,VERSION
-    package = ROOT / 'dist' / (NAME+' '+VERSION)
+    if package is None:
+        package = ROOT / 'dist' / (NAME+' '+VERSION)
     psutil, sync_playwright = desktop_tools(package)
     service = package / 'runtime/python.exe'
     if (not __debug__ or 'NMS_FINDER_TEST_DATA' not in
@@ -335,6 +335,9 @@ def desktop_check():
                 packet = scan(page,family,LAVA,[1747,0,2,1,1,0,44])
                 inspect(page,packet)
                 scan(page,family,LUSH,[1015,0,0,0,0,0,8])
+                page.fill('#scCode', ATLAS)
+                ready(page,ATLAS,'冰冻')
+                scan(page,family,ATLAS,[35,0,0,6,0,0,1])
                 links(page,data)
                 edge(pw,page.url,errors)
                 cancellation(page,family)

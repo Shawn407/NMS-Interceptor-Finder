@@ -8,9 +8,7 @@ from collections import Counter,defaultdict
 from math import dist,isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import inspect
 import json
-import subprocess
 import unittest
 
 
@@ -117,13 +115,9 @@ def _scene_index():
     print(json.dumps([len(refs),mounts]))
 
 
-def _mounts(root):
-    from src.adapters.private import PACKAGE_ID,helper_digest
-    if helper_digest(root)!=PACKAGE_ID:
-        raise RuntimeError('只读组件已变更')
-    code=inspect.getsource(_scene_index)+'\n_scene_index()'
-    data=subprocess.check_output([root/'env/Scripts/python.exe','-E','-s','-B','-X','utf8','-c',code],
-                                 cwd=root,timeout=90)
+def _mounts(model):
+    from tests.test_native import _worker_probe
+    data=_worker_probe(model,_scene_index)
     refs,mounts=json.loads(data)
     assert refs==31 and len(mounts)==273,(refs,len(mounts))
     print('场景引用',refs,'部件挂载',len(mounts)-1,flush=True)
@@ -185,15 +179,14 @@ def _measure(packet,selected,mounts,flying):
 
 
 def native_check():
-    from tests.live import require_live, engine_root
+    from tests.live import require_live
     from src.main import serve
-    root=engine_root()
-    source=require_live(root)
+    source=require_live()
     failures=[]
     total=Counter()
     measured={}
     try:
-        mounts=_mounts(root)
+        mounts=_mounts(source.model)
         assert source.info()['modelReady'],'本机构建未就绪'
         with TemporaryDirectory() as directory,serve(lambda _:None,Path(directory),source) as server:
             api=server.dispatch

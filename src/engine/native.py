@@ -103,6 +103,12 @@ def _paint(mesh,colours,images,glow):
         rgb = _sample(images[sampler],mesh['uv'])*rgba[:3]
     else:
         rgb = np.broadcast_to(rgba[:3]*255,mesh['positions'].shape)
+    channels = _channels(colours) if sampler and sampler[1] else []
+    return _shade(mesh,rgb,uniform,glow),channels
+
+
+def _shade(mesh,rgb,uniform,glow):
+    """Studio lighting shared by the local Sentinel and Living Ship samplers."""
     if glow:
         gain = uniform.get('gMaterialParams2Vec4',(0,))[0]
         rgb = rgb*min(2.4,1.2+.12*max(0,gain))
@@ -115,8 +121,7 @@ def _paint(mesh,colours,images,glow):
         rgb = rgb*(.92+.35*key+.20*rim)[:,None]+(4+11*key+7*rim**4)[:,None]
     if not np.isfinite(rgb).all():
         raise ValueError('颜色无效')
-    channels = _channels(colours) if sampler and sampler[1] else []
-    return np.rint(rgb).clip(0,255).astype(np.uint8),channels
+    return np.rint(rgb).clip(0,255).astype(np.uint8)
 
 
 def _selection(selections):

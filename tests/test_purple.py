@@ -60,16 +60,36 @@ class Purple(unittest.TestCase):
             with self.assertRaises(ValueError):
                 check_proof(key, dict(row, **change))
 
-    def test_titan_grid_has_a_separate_bound(self):
-        from src.supercharge.locator import _check_params, candidate_limit
-        params = dict(radius=523264, divisions=2192, sector=7677, point=7354, wealth=1,
-                      craft='5c5a783dec2a835b')
-        _check_params(params)
-        self.assertGreaterEqual(candidate_limit(params), 28869)
-        self.assertEqual(candidate_limit(dict(radius=64512, divisions=272)), 20000)
-        for changes in [dict(divisions=2190), dict(radius=523265), dict(radius=523263)]:
-            with self.assertRaises(ValueError):
-                _check_params(params | changes)
+    def test_locator_accepts_titan_totals_and_enforces_stream_ceiling(self):
+        # Grid geometry is private to the calculator. Only the public total
+        # crosses the pipe. Do not allocate thousands of simulated points.
+        from tests.test_sc_scan import finish, records, session
+        for total in (20000,28869,40000,40001,False,0.5,-1):
+            with self.subTest(total=total):
+                def respond(job):
+                    start,progress,*_=records(job)
+                    return [start,dict(progress,total=total),
+                            dict(event='error',message='终止测试流')]
+                scan,_=session(self,respond)
+                data=finish(scan,'23FEFE942472')
+                self.assertEqual(data['state'],'failed')
+                self.assertEqual((data['items'],data['scanned']),([],0))
+                if type(total) is int and 0<=total<=40000:
+                    self.assertEqual(data['total'],total)
+                    self.assertEqual(data['reason'],'终止测试流')
+                else:
+                    self.assertEqual(data['total'],0)
+                    self.assertIn('进度',data['reason'])
+
+    def test_cli_shadow_purple_star_without_an_inspected_type(self):
+        from src.adapters.pool import decode
+        code='2429FE942472'
+        key,_=parse(code)
+        item=dict(input=portal(key,1),status='outOfRange',normalCount=516,starType=-1,
+                  anomaly=-1,planets=[],portals=[],seed=None)
+        row=decode(key,item,0)
+        self.assertFalse(row['valid'])
+        self.assertIn(REJECTED[code],row['reason'])
 
     def test_sampler_domain_is_unchanged(self):
         from src.search.sampler import COUNT
@@ -107,7 +127,7 @@ def live_check():
                 assert hit == run(dict(action='scCheck', portal=code)) == locate(source, code, specified=True)
                 assert hit['biomeName'] == name and hit['seed'] == seed and hit['planetIndex'] == 2
                 assert hit['normalCount'] == 516 and hit['purpleCount'] == 65 and hit['starType'] == 4
-                assert hit['selections'] and hit['colours'] and hit['jetCount']
+                assert hit['selections'] and hit['colours'] and 'jetCount' not in hit
                 assert not stale_hit(run.source, hit) and stale_hit(run.source, dict(hit, purpleCount=0))
                 ticket = run(dict(action='scStart', portal=code))['ticket']
                 packet = wait(lambda: run(dict(action='scStatus', ticket=ticket)), 90)

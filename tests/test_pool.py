@@ -1,192 +1,363 @@
-"""Controlled scheduling and lifecycle checks. Real work is tested separately."""
-from collections import Counter
+"""Exercise the public NDJSON protocol without installing a game or engine."""
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
-import os
-import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import threading
-import time
+from threading import Event
 import unittest
+from unittest.mock import Mock, call, patch
 
+from src.adapters import cli
 from src.adapters.private import BUILD, Private
-from src.adapters.pool import Pool, worker_count
+from src.adapters.pool import Pool
 from src.search.lucky import Lucky
 from src.core.design import blank
-from src.search.verify import verify
+from src.search.verify import portal, verify
 
 
-class Worker:
-    def __init__(self,role):
-        self.role=role
-        self.calls=Counter()
-        self.closed=False
-        self.last=None
+def _events(request):
+    """Minimal server transcript. Deliberately keep address 2 unsuitable."""
+    op=request['op']
+    if op=='hello':
+        yield dict(event='done',protocol=1,version='0.3.0')
+        return
+    if op=='doctor':
+        yield dict(event='started')
+        yield dict(event='done',ok=True,gameBuild=BUILD)
+        return
+    start=dict(event='started',dimension=request['dimension'],load=request['load'],threads=1)
+    if op=='locate':
+        yield dict(start,total=1,portal=request['portal'],kind=request['kind'])
+        yield dict(event='item',ordinal=1)
+        yield dict(event='done',scanned=1,total=1)
+        return
+    assert op=='scan-sentinel' and request['all'] is True
+    total=len(request['portals'])
+    yield dict(start,total=total)
+    for n,code in enumerate(request['portals'],1):
+        index=int(code[1:4],16)
+        suitable=index!=2
+        world=dict(index=1,dissonant=True,biome='Lush' if suitable else 'Weird',
+                   buildingLevel='Full' if suitable else 'Weird')
+        yield dict(event='item',ordinal=n,input=code,normalCount=525,starType=4 if index>1000 else 0,anomaly=0,
+                   seed='0x0000000000000001' if suitable else None,planets=[world],
+                   status='eligible' if suitable else 'empty',portals=[code] if suitable else [],
+                   portal=code if suitable else None)
+        yield dict(event='progress',scanned=n)
+    yield dict(event='done',scanned=total,total=total)
 
-    def request(self,op,**payload):
-        self.calls[op]+=1
-        if self.closed:
-            raise InterruptedError
-        if op.startswith('warm'):
-            return dict(build=BUILD)
-        if op=='map':
-            time.sleep(.005)
-            return dict(normalCount=16)
-        key=payload['key']
-        if op=='resolve':
-            assert self.last==key
-            return dict(parts=['_PIT_C'],selections=[dict(path='_PIT_',optionId='_PIT_C')],
-                        deepCatalogue=True,colours={'SENTINELPROC.OVERLAY':'3'})
-        self.last=key
-        time.sleep(.003)
-        planet=dict(index=1,dissonant=True,biome='Weird' if key[-1]==2 else 'Lush',buildingLevel='Full')
-        row=dict(address=key,build=BUILD,valid=True,inhabited=True,abandoned=False,uncharted=False,
-                 normalCount=16,starType=0,anomaly=0,seed='0x0000000000000001',
-                 hasInterceptor=True,planets=[planet])
-        if op=='recheck':
-            row.update(self.request('resolve',key=key),flightEmitters=['A'])
-        return row
 
-    def close(self):
-        self.closed=True
+class _Pipe:
+    """Replace only the OS pipe. Real Connection, Pool and Source handle messages."""
+    def __init__(self):
+        self.stdin=self.stdout=self
+        self.requests=[]
+        self.queue=deque()
+        self.stopped=Event()
+        self.blocked=Event()
+        self.block=False
+        self.mutate=None
+
+    def write(self,line):
+        request=json.loads(line)
+        assert line.endswith(b'\n') and request['protocol']==1
+        self.requests.append(request)
+        events=[dict(id=request['id'],**event) for event in _events(request)]
+        if self.mutate:
+            self.mutate(request,events)
+        self.queue.extend(events)
+
+    def flush(self):
+        pass
+
+    def readline(self,limit):
+        if self.block and self.requests[-1]['op']=='scan-sentinel':
+            self.blocked.set()
+            assert self.stopped.wait(5)
+            return b''
+        return (json.dumps(self.queue.popleft()).encode()+b'\n')[:limit]
+
+
+def _appearance(seed):
+    assert seed=='0x0000000000000001'
+    row=dict(parts=['_PIT_C'],selections=[dict(path='_PIT_',optionId='_PIT_C')],
+             deepCatalogue=True,colours={'SENTINELPROC.OVERLAY':'3'})
+    return row
+
+
+KEY=(1,0,0,1)
 
 
 class PoolTests(unittest.TestCase):
     def setUp(self):
-        self.created=[]
-        def spawn(role):
-            w=Worker(role)
-            self.created.append(w)
-            return w
-        self.pool=Pool(Path('unused'),count=3,factory=spawn)
+        self.child=_Pipe()
+        self.checked=self.enterContext(patch.object(cli,'verified_executable',return_value=Path('engine')))
+        self.start=self.enterContext(patch.object(cli.process,'start',return_value=self.child))
+        self.stop=self.enterContext(patch.object(cli.process,'stop',side_effect=lambda p:p.stopped.set()))
+        self.model=Mock(rows=None,catalogue_index=None)
+        self.model.resolve.side_effect=_appearance
+        self.pool=Pool(Path('unused'),model=self.model)
         self.addCleanup(self.pool.close)
         self.client=self.pool.client('jobs')
-        self.total=lambda op:sum(w.calls[op] for w in self.created)
 
-    def test_region_boundary_singleflight_and_eviction(self):
-        with ThreadPoolExecutor(8) as executor:
-            rows=list(executor.map(self.client.base,[(0,0,0,i) for i in range(16,49)]))
-        self.assertTrue(all(r['valid'] is False for r in rows))
-        self.assertEqual((self.total('map'),self.total('scan')),(1,0))
-        self.assertTrue(self.client.base((0,0,0,15))['valid'])
-        for x in range(1,130):
-            self.client.base((x,0,0,50))
-        self.client.base((0,0,0,16))
-        self.assertEqual(self.total('map'),131)
+    def test_living_cold_start_skips_doctor_and_reports_only_its_own_threads(self):
+        living=self.pool.client('living-search')
+        living.scan([KEY],lambda *_:None,dimension=1)
+        self.assertEqual([r['op'] for r in self.child.requests],['hello','doctor','scan-sentinel'])
+        self.assertEqual(living.telemetry['threads'],1)
+        self.assertEqual(self.client.telemetry,{})
+        self.pool.set_load('max')
+        living.locate('100100000001',0,lambda _:None,kind='living')
+        self.assertEqual(living.telemetry['load'],'max')
+        self.assertEqual(self.client.telemetry,{})
 
-    def test_stale_call_and_retry_cannot_recreate_cancelled_processes(self):
-        query=self.client.bind(self.client.base)
-        key=(1,0,0,1)
-        query(key)
+    def test_ordered_batch_preserves_repeated_addresses_and_defers_appearance(self):
+        keys=[(1,0,0,i) for i in (3,2,1,3)]
+        received=[]
+        self.client.scan(keys,lambda i,row:received.append((i,row)))
+        self.assertEqual([(i,r['address']) for i,r in received],list(enumerate(keys)))
+        self.assertEqual([r['hasInterceptor'] for i,r in received],[True,False,True,True])
+        self.assertEqual(self.child.requests[-1]['portals'],[portal(k,1) for k in keys])
+        self.assertNotIn('manual',self.child.requests[-1])
+        self.model.resolve.assert_not_called()
+        self.assertFalse(self.client.resolve(received[1][1])['hasInterceptor'])
+        self.model.resolve.assert_not_called()
+        self.assertNotIn('flightEmitters',self.client.resolve(received[0][1]))
+
+    def test_scan_bounds_and_purple_restricted_to_manual_calls(self):
+        for keys in ([],[KEY]*10001,[(1,0,0,1022)]):
+            with self.assertRaises(ValueError):
+                self.client.scan(keys,lambda *args:None)
+        self.start.assert_not_called()
+        manual=self.pool.locator_source(self.model,9)
+        self.assertEqual(manual.identity[-1],'Galaxy-10-normal')
+        self.assertEqual(manual.base((1,0,0,1022))['galaxy'],9)
+        request=self.child.requests[-1]
+        self.assertTrue(request['manual'])
+        self.assertEqual(request['dimension'],10)
+
+    def test_load_changes_on_next_command_without_restarting_shared_engine(self):
+        self.client.base(KEY)
+        self.assertEqual(self.child.requests[-1]['load'],'balanced')
+        locator=self.pool.client('locator')
+        for mode in ('low','max','balanced'):
+            self.pool.set_load(mode)
+            records=[]
+            locator.locate('60A7997DFD2A',255,records.append)
+            self.assertEqual([e['event'] for e in records],['started','item'])
+            packet=self.child.requests[-1]
+            self.assertEqual((packet['dimension'],packet['load'],packet['kind']),(256,mode,'sentinel'))
+        with self.assertRaises(ValueError):
+            self.pool.set_load('invalid')
+        self.assertEqual(self.pool.connection.mode,'balanced')
+        self.start.assert_called_once_with([Path('engine'),'serve'],Path('unused'))
+        self.assertEqual([m['op'] for m in self.child.requests],
+                         ['hello','doctor','scan-sentinel','locate','locate','locate'])
+
+    def test_unverified_program_never_launched(self):
+        self.checked.return_value=None
+        with self.assertRaises(ValueError):
+            self.client.base(KEY)
+        self.start.assert_not_called()
+
+    def test_protocol_or_game_mismatch_prevents_first_scan(self):
+        for op,patches in [('hello',dict(protocol=2)),('hello',dict(version='0.0.1')),
+                           ('doctor',dict(ok=False)),('doctor',dict(gameBuild='unknown'))]:
+            with self.subTest(op=op,patches=patches):
+                def modify(request,events):
+                    if request['op']==op:
+                        events[-1].update(patches)
+                child=self.start.return_value=_Pipe()
+                child.mutate=modify
+                with self.assertRaises(RuntimeError):
+                    self.client.base(KEY)
+                self.assertTrue(child.stopped.is_set())
+                self.assertEqual(child.requests[-1]['op'],op)
+
+    def test_last_address_waits_for_verified_batch_end(self):
+        def wrong_total(request,events):
+            if request['op']=='scan-sentinel':
+                events[-1].update(scanned=0)
+        self.child.mutate=wrong_total
+        delivered=[]
+        with self.assertRaises(RuntimeError):
+            self.client.scan([KEY],lambda i,row:delivered.append(row))
+        self.assertEqual(delivered,[])
+
+    def test_malformed_stream_discards_child_and_never_resolves(self):
+        for pos,changes in [(0,dict(threads=0)),(0,dict(dimension=10)),(0,dict(load='max')),
+                            (0,dict(total=3)),(1,dict(id='other')),(1,dict(ordinal=2)),
+                            (1,dict(seed='0xF')),(1,dict(input='302FC6BB4403')),
+                            (1,dict(portals=[])),(1,dict(status='unknown')),
+                            (2,dict(scanned=0)),(-1,dict(scanned=0)),(-1,dict(total=2))]:
+            with self.subTest(pos=pos,changes=changes):
+                def modify(request,events):
+                    if request['op']=='scan-sentinel':
+                        events[pos].update(changes)
+                child=self.start.return_value=_Pipe()
+                child.mutate=modify
+                with self.assertRaises((ValueError,RuntimeError)):
+                    self.client.base(KEY)
+                self.assertTrue(child.stopped.is_set())
+                self.assertIsNone(self.pool.connection.child)
+                self.model.resolve.assert_not_called()
+        self.start.return_value=_Pipe()
+        self.assertTrue(self.client.base(KEY)['valid'])
+
+    def test_stale_call_and_nested_retry_cannot_recreate_cancelled_processes(self):
+        stale=self.client.bind(self.client.base)
+        nested=self.client.bind(lambda:self.client.bind(self.client.confirm))()
         self.pool.client('lucky').cancel()
-        query(key)
-        self.assertEqual(len(self.created),4)
-        self.client.cancel()
+        self.assertTrue(stale(KEY)['valid'])
+        self.client.discard()
+        self.assertTrue(self.child.stopped.is_set())
+        for late in (stale,nested):
+            with self.assertRaises(InterruptedError):
+                late(KEY)
+        self.assertEqual(self.start.call_count,1)
+        self.start.return_value=_Pipe()
+        self.assertTrue(self.client.bind(self.client.base)(KEY)['valid'])
+        self.assertEqual(self.start.call_count,2)
+
+    def test_interrupt_only_own_active_request_and_allow_other_waiter(self):
+        self.child.block=True
+        other=self.pool.client('lucky')
+        with ThreadPoolExecutor(2) as executor:
+            first=executor.submit(self.client.bind(self.client.base),KEY)
+            self.assertTrue(self.child.blocked.wait(2))
+            other.cancel()
+            self.stop.assert_not_called()
+            self.start.return_value=_Pipe()
+            second=executor.submit(other.bind(other.base),KEY)
+            self.client.cancel()
+            with self.assertRaises(InterruptedError):
+                first.result(timeout=2)
+            self.assertTrue(second.result(timeout=2)['valid'])
+        self.stop.assert_called_once_with(self.child)
+        self.assertEqual(self.start.call_count,2)
+
+    def test_parallel_clients_share_one_child_and_lookup_owns_shutdown(self):
+        owners=[self.pool.client(name) for name in ('jobs','lucky','locator','lookup')]
+        with ThreadPoolExecutor(8) as executor:
+            rows=list(executor.map(lambda i:owners[i%4].base((1,0,0,i)),range(1,25)))
+        self.assertEqual([r['address'][3] for r in rows],list(range(1,25)))
+        self.assertEqual(len({q['id'] for q in self.child.requests}),26)
+        self.start.assert_called_once()
+        for client in owners[:-1]:
+            client.close()
+        self.stop.assert_not_called()
+        owners[-1].close()
+        self.pool.close()
+        self.stop.assert_called_once_with(self.child)
         with self.assertRaises(InterruptedError):
-            query(key)
-        self.assertEqual(len(self.created),4)
-        self.client.bind(self.client.base)(key)
-        self.assertEqual(len(self.created),8)
+            self.client.base(KEY)
+        self.start.assert_called_once()
 
-    def test_cached_ghost_does_not_wait_for_unrelated_region(self):
-        key=(0,0,0,26)
-        self.client.base(key)
-        ready=threading.Event()
-        release=threading.Event()
-        def hold(*a,**kw):
-            ready.set()
-            release.wait(4)
-            return dict(normalCount=16)
-        self.created[0].request=hold
-        with ThreadPoolExecutor(2) as pool:
-            miss=pool.submit(self.client.base,(5,0,0,30))
-            try:
-                self.assertTrue(ready.wait(1))
-                self.assertFalse(pool.submit(self.client.base,key).result(timeout=.5)['valid'])
-            finally:
-                release.set()
-            self.assertFalse(miss.result()['valid'])
+    def test_rejected_parts_skip_paint_and_survivors_keep_order(self):
+        from src.core.match import prepare_catalogue
+        self.model.catalogue_index=prepare_catalogue([dict(path='_PIT_',kind='part',requires={},
+            options=[dict(optionId='_PIT_A'),dict(optionId='_PIT_B')])])
+        def hull(part):
+            return dict(parts=[part],selections=[dict(path='_PIT_',optionId=part)],deepCatalogue=True)
+        rows=[dict(seed=k) for k in ('a','b','c')]
+        rule=blank()['filter']
+        rule['must']=['part:_PIT_=_PIT_A']
+        self.model.batch.side_effect=[[hull('_PIT_A'),hull('_PIT_B'),hull('_PIT_A')],
+                                      [{'layer':1},{'layer':4}]]
+        survivors=self.client.candidates(rows,rule)
+        self.assertEqual(self.model.batch.call_args_list[-1].args,('paint',['a','c']))
+        self.assertEqual([r and r['colours']['layer'] for r in survivors],[1,None,4])
+        self.model.batch.reset_mock()
+        self.model.batch.side_effect=[[hull('_PIT_B')]]
+        self.assertEqual(self.client.candidates(rows[1:2],rule),[None])
+        self.model.batch.assert_called_once_with('structure',['b'])
 
-    def test_budget(self):
-        self.assertEqual(worker_count(1,10000,10000),1)
-        self.assertLessEqual(worker_count(20,1000,8000),2)
-        self.assertLessEqual(worker_count(20,9000,1400),2)
-        self.assertGreater(worker_count(20,5000,12000),1)
-        self.assertLess(worker_count(20,5000,12000),18)
+    def test_misaligned_worker_batch_rejected(self):
+        from src.adapters.private import LocalModel
+        reader=LocalModel('.')
+        self.addCleanup(reader.close)
+        for items in ([('b',{}),('a',{})],[('a',{})],[('a',{}),('b',None)]):
+            with patch.object(reader,'request',return_value=dict(items=items)),self.assertRaises(ValueError):
+                reader.batch('paint',['a','b'])
 
-    def test_filtered_before_geometry_and_full_confirm(self):
-        from src.adapters.source import Source
-        source=Source(self.client,BUILD,BUILD,True)
+    def test_stream_reuses_verified_row_without_geometry(self):
+        source=self.pool.source('jobs',self.model)
         rule=blank()['filter']
         def one(i):
             key=(0,0,0,i)
             return verify(source,key,source.base(key),rule)
         self.assertEqual(one(2).kind,'empty')
-        self.assertEqual(self.total('resolve'),0)
+        self.model.resolve.assert_not_called()
         rule['exclude']=['SENTINELPROC.OVERLAY=3']
         self.assertEqual(one(1).kind,'rejected')
-        self.assertEqual(self.total('recheck'),0)
+        self.model.resolve.assert_called_once_with('0x0000000000000001')
         rule['exclude']=[]
-        self.assertEqual(one(3).hit['jetCount'],1)
-        self.assertEqual(self.total('recheck'),1)
+        rule['must']=['jets.1']
+        hit=one(3).hit
+        self.assertEqual(hit['portal'],'100300000000')
+        self.assertNotIn('jetCount',hit)
+        self.assertEqual(self.model.resolve.call_count,2)
+        self.assertEqual(sum(q['op']=='scan-sentinel' for q in self.child.requests),3)
         rule['must']=['not.proven']
         self.assertEqual(one(4).kind,'unknown_evidence')
 
-    def test_parallel_worker_ownership_stop_restart_and_close(self):
-        with ThreadPoolExecutor(12) as executor:
-            rows=list(executor.map(self.client.base,[(0,0,0,i) for i in range(1,16)]))
-        self.assertEqual(len(rows),15)
-        self.assertEqual(sum(bool(w.calls['scan']) for w in self.created),3)
-        self.client.cancel()
-        self.assertTrue(all(w.closed for w in self.created))
-        self.assertTrue(self.client.base((0,0,0,3))['valid'])
-        self.pool.close()
-        self.assertTrue(all(w.closed for w in self.created))
-        with self.assertRaises(InterruptedError):
-            self.client.base((0,0,0,5))
-
-    def test_map_warmup_only_prepares_one_random_region(self):
-        from src.adapters.source import Source
-        from src.search.sampler import Sampler
-        provider=self.pool.client('lucky')
-        draw=Lucky(Source(provider,BUILD,BUILD,True))
-        self.addCleanup(draw.close)
-        self.pool.preheat()
-        prep=draw.prime()
-        prep.result(timeout=2)
-        expected=next(Sampler(draw.first_seed).keys(dict(kind='randomCenter',radius=1)))
-        self.assertEqual(next(draw._keys()),expected)
-        self.assertEqual((self.total('map'),self.total('scan'),self.total('recheck')),(1,0,0))
-        self.assertIsNone(draw.first_seed)
-        self.client.cancel()
-        self.assertIsNone(draw.prime())
-        self.assertTrue(all(w.closed for w in self.created))
-
     def test_draw_takes_first_in_order_and_bounds_speculation(self):
-        from src.adapters.source import Source
-        provider=self.pool.client('lucky')
-        first=threading.Event()
-        original=provider.base
-        def slow(key):
-            if key[3]==1:
-                if not first.wait(3):raise RuntimeError
-            else:first.set()
-            return original(key)
-        provider.base=slow
-        draw=Lucky(Source(provider,BUILD,BUILD,True))
+        draw=Lucky(self.pool.source('lucky',self.model))
         self.addCleanup(draw.close)
-        draw._keys=lambda:((0,0,0,i) for i in range(1,16))
+        draw._keys=lambda:((0,0,0,i) for i in range(2,80))
         ticket=draw.start()['ticket']
-        end=time.monotonic()+5
-        while (row:=draw.status(ticket))['status']=='running':
-            self.assertLess(time.monotonic(),end)
-            time.sleep(.01)
+        draw.future.result(timeout=3)
+        row=draw.status(ticket)
         self.assertEqual(row['status'],'done',row)
-        self.assertEqual(row['done'],1)
-        self.assertEqual(row['hit']['portal'],'100100000000')
-        self.assertLessEqual(self.total('scan'),6)
-        self.assertEqual(self.total('recheck'),1)
+        self.assertEqual(row['done'],2)
+        self.assertEqual(row['hit']['portal'],'100300000000')
+        scans=[r['portals'] for r in self.child.requests if r['op']=='scan-sentinel']
+        self.assertEqual([len(chunk) for chunk in scans],[32])
+        self.assertEqual(self.model.resolve.call_count,1)
+
+
+class PipeProcess(unittest.TestCase):
+    def test_shutdown_reaps_one_shared_server(self):
+        # Use a real idle subprocess for OS-level cleanup without a game or ZIP.
+        program="""import json,sys
+for line in sys.stdin:
+    msg=json.loads(line)
+    def send(event,**fields):
+        print(json.dumps(dict(event=event,id=msg['id'],**fields)),flush=True)
+    if msg['op']=='hello':
+        send('done',protocol=1,version='0.3.0')
+    elif msg['op']=='doctor':
+        send('started')
+        send('done',ok=True,gameBuild=sys.argv[1])
+    else:
+        send('started',dimension=msg['dimension'],load=msg['load'],threads=1,
+             portal=msg['portal'],kind=msg['kind'],total=1)
+        send('item',ordinal=1)
+        send('done',total=1,scanned=1)
+"""
+        with TemporaryDirectory() as tmp:
+            start=cli.process.start
+            def run(args,root):
+                self.assertEqual(args[-1],'serve')
+                return start([sys.executable,'-s','-B','-u','-c',program,BUILD],root)
+            with patch.object(cli,'verified_executable',return_value=Path('engine')), \
+                    patch.object(cli.process,'start',side_effect=run) as spawn:
+                pool=Pool(Path(tmp),model=None)
+                try:
+                    for galaxy in (0,9):
+                        locator=pool.locator_source(None,galaxy).provider
+                        locator.locate('60A7997DFD2A',galaxy,lambda _:None)
+                        locator.close()
+                    spawn.assert_called_once()
+                    child=pool.connection.child
+                    self.assertIsNone(child.poll())
+                    pool.client('lookup').close()
+                    self.assertIsNotNone(child.poll())
+                    self.assertTrue(child.stdin.closed and child.stdout.closed)
+                finally:
+                    pool.close()
 
 
 @unittest.skipUnless(sys.platform=='win32','Windows process tree')

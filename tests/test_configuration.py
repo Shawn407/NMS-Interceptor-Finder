@@ -68,6 +68,29 @@ class FirstUse(unittest.TestCase):
             self.assertEqual(Path(os.environ['NMS_GAME_DIR']),self.game)
             self.activate.assert_not_called()
 
+    def test_game_choice_can_enable_model_without_cli_or_download(self):
+        resources = Mock(status='resources')
+        with patch('src.adapters.installation._choose',return_value=str(self.game)), \
+             patch.object(setup,'verify_build'), \
+             patch.object(setup,'installed_source',return_value=resources), \
+             patch.object(setup,'install_reader') as download:
+            self.setup(dict(action='setupChoose'))
+            state = settled(self.setup)
+        self.assertTrue(state['game'])
+        self.assertTrue(state['resources'])
+        self.assertFalse(state['engine'])
+        self.assertFalse(state['ready'])
+        self.assertEqual(state['revision'],1)
+        self.activate.assert_called_once_with(resources)
+        download.assert_not_called()
+
+    def test_browser_links_are_for_the_independent_engine_only(self):
+        with patch.dict(os.environ,NMS_ENGINE_MIRRORS='https://gitee.com/release/NMS-Engine-CLI-win64.zip'):
+            links = self.setup.status()['components']
+        self.assertEqual([item['filename'] for item in links], ['NMS-Engine-CLI-win64.zip'])
+        self.assertEqual(links[0]['url'],'https://github.com/Shawn407/NMS-Engine-CLI/releases/download/v0.3.0/NMS-Engine-CLI-win64.zip')
+        self.assertTrue(links[-1]['url'].startswith('https://github.com/Shawn407/NMS-Engine-CLI/releases/'))
+
     def test_cancel_unrecognised_build_or_removed_path(self):
         settings = self.home / 'NMS-Interceptor-Finder-Public/settings.json'
         settings.parent.mkdir()

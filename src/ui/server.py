@@ -6,6 +6,8 @@ import secrets
 
 STATIC = {
     '/github.svg': ('github.svg', 'image/svg+xml'),
+    '/living.js': ('living.js', 'text/javascript'),
+    '/living.css': ('living.css', 'text/css'),
     '/supercharge.js': ('supercharge.js', 'text/javascript'),
     '/supercharge.css': ('supercharge.css', 'text/css'),
     '/scene.js': ('../../renderer/scene.js', 'text/javascript'),
@@ -109,7 +111,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {'error': str(exc)})
         except Exception:
             return self.reply(500, {'error': '本机服务处理失败'})
-        if payload['action']=='mesh':
+        if payload['action'] in ('mesh','bioMesh'):
             result=json.dumps(result,allow_nan=False,separators=(',',':')).encode()
             if len(result)>32*1024*1024:
                 return self.reply(413,{'error':'模型数据超过 32 MiB'})

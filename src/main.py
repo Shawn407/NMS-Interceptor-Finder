@@ -11,6 +11,7 @@ if __package__:
     from .supercharge.scan import Locator
     from .search.jobs import Jobs
     from .search.lucky import Lucky
+    from .search.living import Living
     from .storage.blueprints import Blueprints
     from .storage.library import Library
     from .storage.projects import Store
@@ -22,6 +23,7 @@ else:
     from supercharge.scan import Locator
     from search.jobs import Jobs
     from search.lucky import Lucky
+    from search.living import Living
     from storage.blueprints import Blueprints
     from storage.library import Library
     from storage.projects import Store
@@ -34,24 +36,8 @@ def _lucky_source(source):
     """Share the checked catalogue, isolate the cancellation of each client."""
     if not source.identity or not source.info()['modelReady']:
         return None
-    if __package__:
-        from .adapters.private import Private,BUILD,PACKAGE_ID,helper_digest
-    else:
-        from adapters.private import Private,BUILD,PACKAGE_ID,helper_digest
-    provider=source.provider
-    if type(provider) is not Private or not provider.encounter_check or source.build!=BUILD:
-        return None
-    try:
-        if helper_digest(provider.root)!=PACKAGE_ID:
-            return None
-    except (OSError,ValueError):
-        return None
-    if __package__:
-        from .adapters.pool import Pool
-    else:
-        from adapters.pool import Pool
-    pool=Pool(provider.root)
-    return pool.source('lucky',source.model)
+    pool=getattr(source.provider,'pool',None)
+    return pool.source('lucky',source.model) if pool else None
 
 
 @contextmanager
@@ -75,17 +61,18 @@ def _services(data_root, source):
     if pool:
         source=pool.source('lookup',source.model)
         # A cancelled scan must not discard a preview for the next portal.
+        sites=pool.client('sites')
         def lookup(code,galaxy):
-            return locate(pool.locator_source(source.model,galaxy),code,specified=True)
-        locator=Locator(pool.client('sites'),lookup)
+            scoped=pool.locator_source(source.model,galaxy,session=sites)
+            return locate(scoped,code,specified=True)
+        locator=Locator(sites,lookup)
     dispatch=Projects(workshop,source,store,jobs,Library(data_root),Blueprints(data_root),lucky,locator)
 
+    dispatch.living=Living(data_root,source,pool)
     try:
-        if pool:
-            pool.preheat()
-            lucky.prime()
         yield dispatch
     finally:
+        dispatch.living.close()
         if locator:
             locator.stop()
         lucky.close()
@@ -117,7 +104,10 @@ def serve(opener=None, data_root=None, source=None, *, engine_root=None):
                         if worker:
                             lifetime.callback(worker.close)
                     lifetime.enter_context(pending.pop_all())
+                    old = server.dispatch.source.model
                     server.dispatch = dispatch
+                    if old and old is not reader.model:
+                        old.close()
 
             server.configuration = Configuration(engine_root, source, activate)
         server.worker = Thread(target=server.serve_forever, args=(.05,), daemon=True)
@@ -176,7 +166,8 @@ if __name__ == '__main__':
             except OSError:
                 pass  # The one-session selection still works.
     restore_game()
-    engine_root = Path(os.environ['LOCALAPPDATA'])/'NMS-Interceptor-Finder-Engine'
+    from src.adapters.bootstrap import engine_root as cli_root
+    engine_root=cli_root()
     local=installed_source(engine_root)
     try:
         if '--desktop' in sys.argv:

@@ -30,7 +30,9 @@ class Results(unittest.TestCase):
                 api(dict(action='save',id=pid,doc=doc))
                 return api(dict(action='results',id=pid))
             doc['filter']['must']=['jets.3']
-            self.assertFalse(change()['items'])
+            self.assertEqual(len(change()['items']),2)
+            doc['filter']['must']=['skirt.heavy']
+            self.assertEqual([h['portal'] for h in change()['items']],['1'])
             self.assertEqual(change()['history'][0]['filterStatus'],'rejected')
             doc['filter']['must']=['hull.black']
             self.assertEqual(change()['history'][0]['filterStatus'],'unknown_evidence')

@@ -38,8 +38,10 @@ class Library:
                         'SELECT uid,status,data FROM favorites ORDER BY rowid DESC')]
 
     def add(self, hit):
-        identity = json.dumps([hit.get('source'), hit['build'], hit['environment'],
-                               hit['portal'], hit['seed']], sort_keys=True, allow_nan=False)
+        key = [hit.get('source'), hit['build'], hit['environment'], hit['portal'], hit['seed']]
+        if hit.get('site'):
+            key.append(hit['site']['siteSeed'])
+        identity = json.dumps(key, sort_keys=True, allow_nan=False)
         data = json.dumps({k: v for k, v in hit.items() if k not in ('uid', 'status')},
                           ensure_ascii=False, allow_nan=False)
         with closing(self._connect(True)) as cx, cx:

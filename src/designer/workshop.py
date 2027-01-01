@@ -1,6 +1,5 @@
 """Stateless design editing. The offline vocabulary is intentionally partial."""
 import random
-from colorsys import rgb_to_hsv
 from collections import Counter
 from copy import deepcopy
 
@@ -8,11 +7,13 @@ if __package__.startswith('src.'):
     from ..core.catalogue import available, expand, invalid, editable
     from ..core.design import blank, normalize
     from ..core.guidance import BASE, OVERLAY, PRIMARY, SECONDARY, Guidance
+    from ..core.paint import colour_family as _family
     from ..core.match import EMPTY_GROUPS, NAMES, colour_key, conflicts, same_colour, unresolved
 else:
     from core.catalogue import available, expand, invalid, editable
     from core.design import blank, normalize
     from core.guidance import BASE, OVERLAY, PRIMARY, SECONDARY, Guidance
+    from core.paint import colour_family as _family
     from core.match import EMPTY_GROUPS, NAMES, colour_key, conflicts, same_colour, unresolved
 
 
@@ -126,22 +127,6 @@ def _stage(row):
     if '_NWTOP_' in slots or '_TRUNKTOP_' in slots:
         return 2
     return {'起落架与腿':3,'侧裙与机鼻':4,'背脊与顶部':5}.get(row['group'],2)
-
-
-def _family(row,option):
-    rgb=option.get('rgb')
-    if not rgb:
-        if row['path']=='SENTINELPROC.OVERLAY' and any(o.get('paintChannel') for o in row['options']):
-            return '启用副漆' if option.get('paintChannel') else '不启用副漆'
-        return row['name']
-    hue,saturation,value=rgb_to_hsv(*(v/255 for v in rgb[:3]))
-    if value<.18:
-        return '黑色系'
-    if saturation<.12:
-        return '白色系' if value>.8 else '灰色系'
-    return next(family+'色系' for limit,family in (
-        (12,'红'),(40,'橙'),(67,'黄'),(165,'绿'),(194,'青'),(252,'蓝'),
-        (292,'紫'),(345,'粉'),(361,'红')) if hue*360<limit)
 
 
 # Existing designs can express a slot through a semantic constraint.

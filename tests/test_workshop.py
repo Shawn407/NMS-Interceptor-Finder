@@ -240,6 +240,21 @@ class Editing(unittest.TestCase):
             app=Workshop(rows=rows)
             self.assertEqual({r['group'] for r in app.rows},groups-{'机身配色与材质'})
 
+    @staticmethod
+    def _paint_roots():
+        from src.core.paint import PRIMARY, SECONDARY, BASE, OVERLAY
+        def swatch(path, parent, layer):
+            return dict(id=path,kind='colour',activeWhen={parent:[layer]},options=[
+                dict(optionId='1',palette='Paint',channel=path.split('.')[1],index=1,
+                     regions=['panel'],rgb=[80,100,198])])
+        def material(path, name, layers):
+            return dict(id=path,name=name,kind='colour',options=[
+                dict(optionId=i,materialOnly=True,regions=['panel'],paintChannel=channel)
+                for i,channel in layers])
+        return [swatch(PRIMARY,BASE,'1'),swatch(SECONDARY,OVERLAY,'4'),
+                material(BASE,'基础漆面',[('1',PRIMARY)]),
+                material(OVERLAY,'机身覆盖层',[('1',None),('2',None),('3',None),('4',SECONDARY)])]
+
     def test_native_locators_and_labels(self):
         from unittest.mock import patch
         from src.adapters.private import LocalModel
@@ -249,14 +264,12 @@ class Editing(unittest.TestCase):
         roots=[group('_ASIDES_',('A2',True,False),('A4',False,False)),
                group('_AFRONT_',('SNOUT1',True,False),('SNOUT2',False,False)),
                group('_SIDEENGINES_',('NULL',True,False),('A2',False,False)),
-               group('_FRONTTIPS_',('NULL',False,True)),
-               dict(id='Paint.Primary',kind='colour',options=[
-                   dict(optionId='1',palette='P',channel='C',index=1,regions=['panel'],rgb=[80,100,198])])]
+               group('_FRONTTIPS_',('NULL',False,True)),*self._paint_roots()]
         model=LocalModel('.')
         self.addCleanup(model.close)
         with patch.object(model,'request',return_value={'roots':roots}):
             model.prepare()
-        first,nose,engine,tip,paint=model.rows
+        first,nose,engine,tip,paint=model.rows[:5]
         for option in (first['options'][0],nose['options'][0]):
             self.assertFalse(option['empty'])
             self.assertTrue(option['locator'])
@@ -280,7 +293,7 @@ class Editing(unittest.TestCase):
             branch('_AALTSKIRT_','_AALTSKIRT_A',branch('_VAR_','_VAR_A7')),
             branch('_WINGSO_','_WINGSO_OFLIP',branch('_VAR_','_VAR_1')),
             branch('_NWTOP_','_NWTOP_CARRIAGE',branch('_CARRIAGE_','_CARRIAGE_HALF')),
-            branch('_NWBOT_','_NWBOT_CARRIAGE',branch('_CARRIAGE_','_CARRIAGE_FULLBOT'))])
+            branch('_NWBOT_','_NWBOT_CARRIAGE',branch('_CARRIAGE_','_CARRIAGE_FULLBOT')),*self._paint_roots()])
         model=LocalModel('.')
         self.addCleanup(model.close)
         with patch.object(model,'request',return_value=tree):
@@ -292,7 +305,7 @@ class Editing(unittest.TestCase):
         self.assertIn('翼',rows[3]['name'])
         self.assertIn('上翼',rows[5]['name'])
         self.assertIn('下翼',rows[7]['name'])
-        self.assertTrue(all(r['group']=='机翼结构' for r in rows[5::2]))
+        self.assertTrue(all(r['group']=='机翼结构' for r in rows[5:8:2]))
 
     def test_fixed_child_and_advanced_selection(self):
         from src.core.catalogue import expand

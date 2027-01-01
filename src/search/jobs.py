@@ -1,8 +1,9 @@
 """Bounded, ordered project searches. Only the controller writes checkpoints."""
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, Future, InvalidStateError
 from copy import deepcopy
 from hashlib import sha256
+from itertools import islice
 import json
 from threading import Condition, RLock
 from time import monotonic, time_ns
@@ -138,6 +139,37 @@ class _Check:
         return verdict,self.calls
 
 
+class Rates:
+    """Count settled addresses only. The clock excludes time spent paused."""
+    def __init__(self, started, done, seconds):
+        self.started = started
+        self.done = done
+        self.seconds = seconds
+        # One entry per settle / no persistent samples, folded at millisecond
+        # precision to keep the window bounded even on very fast providers.
+        self.window = deque()
+
+    def add(self, now, amount=1):
+        tick = int(now*1000)
+        self.done += amount
+        if self.window and self.window[-1][0] == tick:
+            self.window[-1][1] += amount
+        else:
+            self.window.append([tick,amount])
+        self._trim(tick)
+
+    def _trim(self, tick):
+        while self.window and self.window[0][0] <= tick-5000:
+            self.window.popleft()
+
+    def read(self, now):
+        self._trim(int(now*1000))
+        active = max(.001, now-self.started)
+        elapsed = self.seconds+active
+        count = sum(c for _,c in self.window)
+        return elapsed, round(self.done/elapsed,1), round(count/min(5,active),1)
+
+
 class Jobs:
     WINDOW = 32
     LIMIT = 8
@@ -153,8 +185,16 @@ class Jobs:
         self.parallelism = getattr(source.provider,'parallelism',0)
         if self.parallelism:
             self.WINDOW = max(32, self.parallelism*12)
+        self.batched=callable(getattr(source.provider,'scan',None))
+        if self.batched:
+            # Keep interactive checks and cancellation responsive. Leave room
+            # for a prefetched batch while the preceding rows are settled.
+            self.WINDOW=1024
+        self.streaming = self.batched and getattr(source.provider,'stream_verified',False) is True
+        self.pending_events = {}
         self.workers = ThreadPoolExecutor(max(4,self.parallelism+1))
         self.running = {}
+        self.rates = {}
         self.signatures = {}  # At most one digest per running project.
         self.shared = {}
         self.closed = False
@@ -190,11 +230,33 @@ class Jobs:
             job.update(status='blocked', error=self.errors[project], inFlight=0, speed=0)
         return record
 
+    def _measure(self, project, job):
+        rate = self.rates.get(project)
+        if rate:
+            job['activeSeconds'],job['speed'],job['speed5'] = rate.read(monotonic())
+
+    def _status(self, project, row):
+        job = _job_status(row, self.source)
+        if project in self.rates:
+            self._measure(project,job)
+            info = getattr(self.source.provider, 'telemetry', None)
+            if isinstance(info,dict):
+                job.update(info)
+        return job
+
+    def set_load(self, pool, mode):
+        with self.lock:
+            if mode != pool.connection.mode:
+                for project,(row,sampler,_) in self.running.items():
+                    row['progress'] = sampler.dump()
+                    self._checkpoint(project,row)
+            pool.set_load(mode)
+
     def status(self, project):
         with self.lock:
             current = self.running.get(project)
             record = current[0] if current else self._read(project)
-            return _job_status(record, self.source)
+            return self._status(project, record)
 
     def watch(self, project, *, results=False):
         """Read one coherent settlement, without touching SQLite for active jobs."""
@@ -210,7 +272,7 @@ class Jobs:
                 row = self._read(project)
                 count = (row['progress'] or {}).get('count', 0)
                 signature = _signature(row['hits'])
-            snapshot = dict(id=project, job=_job_status(row, self.source), count=count, signature=signature)
+            snapshot = dict(id=project, job=self._status(project, row), count=count, signature=signature)
             if results:
                 snapshot.update(doc=deepcopy(row['doc']), identity=row.get('identity'),
                                 hits=deepcopy(row['hits'][-100:]))
@@ -288,6 +350,11 @@ class Jobs:
             self.errors.pop(project, None)
             state = (row, s, deque())
             self.running[project] = state
+            if self.streaming:
+                # Older checkpoints have no active duration. Start their meter
+                # here without crediting earlier work to this interval.
+                offset = job.setdefault('meterStart', job['done'])
+                self.rates[project] = Rates(monotonic(),job['done']-offset,job.get('activeSeconds',0))
             self.controllers.submit(self._run, project, state)
             return _job_status(row, self.source)
 
@@ -301,6 +368,46 @@ class Jobs:
         entry[1] += 1
         return token, entry[0]
 
+    def _fill(self,pending,keys,limit):
+        # One process request for a whole ordered window. Resolve each promise
+        # as its corresponding item arrives, so checkpoints do not wait for EOF.
+        new=[]
+        while len(pending)<limit:
+            key=next(keys,None)
+            if key is None:
+                break
+            if not self.batched:
+                pending.append(self._issue(key))
+                continue
+            token=(self.source.identity,key)
+            if token not in self.shared:
+                promise=Future()
+                self.shared[token]=[promise,0]
+                new.append((key,promise))
+            entry=self.shared[token]
+            entry[1]+=1
+            pending.append((token,entry[0]))
+        if not new:
+            return
+        def receive(i,row):
+            try:
+                new[i][1].set_result(row)
+            except InvalidStateError:
+                if not new[i][1].cancelled():
+                    raise
+        def send():
+            try:
+                if not all(p.cancelled() for _,p in new):
+                    self.source.provider.scan([k for k,_ in new],receive)
+            except Exception as error:
+                for _,promise in new:
+                    if not promise.done():
+                        try:
+                            promise.set_exception(error)
+                        except InvalidStateError:
+                            pass
+        self.workers.submit(self.source.provider.bind(send))
+
     def _release(self, token):
         entry = self.shared[token]
         entry[1] -= 1
@@ -310,6 +417,8 @@ class Jobs:
 
     def _detach(self, project, *, cancel):
         row, sampler, pending = self.running.pop(project)
+        self._measure(project,row['job'])
+        self.rates.pop(project, None)
         self.signatures.pop(project, None)
         for token, _ in pending:
             self._release(token)
@@ -323,17 +432,48 @@ class Jobs:
                     error = '已停止写入，来源取消失败'
         return row, sampler, error
 
+    def _checkpoint(self,project,row):
+        """Only notify other pages about rows durably committed in this group."""
+        self._measure(project,row['job'])
+        self.store.save(row)
+        for notice in self.pending_events.pop(project,()):
+            self._publish(project,notice)
+
     def _finish(self, project, status, error=''):
         row, sampler, warning = self._detach(project, cancel=status in ('paused','stopped'))
         row['job'].update(status=status, error=warning or error, inFlight=0)
         row['progress'] = sampler.dump()
         row['generation'] += 1
         try:
-            self.store.save(row)
+            self._checkpoint(project,row)
         except Exception:
+            self.pending_events.pop(project,None)
             self.errors[project] = '进度写入失败，修复后可从最近检查点恢复'
             raise ValueError(self.errors[project]) from None
         return _job_status(row, self.source)
+
+    def _prepare(self,project,state):
+        # The pipe reader completes futures independently. Only the ordered
+        # controller touches the sampler and SQLite. Never wait under its lock.
+        with self.lock:
+            if self.running.get(project) is not state:
+                raise InterruptedError
+            lead=list(islice(state[2],128))
+        rows=[]
+        for token,future in lead:
+            try:
+                row=future.result(timeout=330)
+            except Exception:
+                if not rows:
+                    raise
+                break  # settle the verified prefix before the failed address
+            if row['hasInterceptor']:
+                rows.append((token,row))
+        with self.lock:
+            if self.running.get(project) is not state:
+                raise InterruptedError
+        candidates=self.source.provider.candidates([r for _,r in rows],state[0]['doc']['filter'])
+        return {token:item for (token,_),item in zip(rows,candidates,strict=True)}
 
     def _run(self, project, state):
         row, sampler, pending = state
@@ -344,6 +484,9 @@ class Jobs:
         first = job['done']
         started = saved = monotonic()
         interval,batch=(.75,512) if self.parallelism else (.5,256)
+        prepared={}
+        if self.streaming:
+            interval,batch=.50,1024
         key = None
         # Cold region queries can take up to the adapter's full response
         # timeout per attempt. Both stages retry at most three times.
@@ -356,21 +499,39 @@ class Jobs:
                     if self.running.get(project) is not state:
                         return
                     left = job['remaining']
-                    limit = self.WINDOW if left is None else min(self.WINDOW, left)
-                    while len(pending) < limit:
-                        key = next(keys, None)
-                        if key is None:
-                            break
-                        pending.append(self._issue(key))
+                    # Long single runs can fill the native team's entire
+                    # region queue. Bound contention for interactive sessions.
+                    width=self.WINDOW
+                    if self.streaming:
+                        width=10000 if len(self.running)==1 else 2048
+                    limit = width if left is None else min(width,left)
+                    if self.streaming and left is None and len(self.running)==1:
+                        # Stage a full *next* request when the ordered tail reaches
+                        # 25%. The live prefix plus prepared suffix is <= 12,500.
+                        limit += len(pending)
+                    if not self.batched or (len(pending)<=width//4 and len(pending)<limit):
+                        self._fill(pending,keys,limit)
                     job['inFlight'] = len(pending)
                     if not pending:
                         self._finish(project, 'done' if left == 0 else 'exhausted')
                         return
                     token, future = pending[0]
                 key = token[1]
-                base = future.result(timeout=timeout)
+                base = future.result(timeout=timeout if not self.batched else 330)
+                evaluate=base['valid'] and base['inhabited']
+                if self.streaming:
+                    evaluate=base['hasInterceptor']
+                    if evaluate:
+                        if token not in prepared:
+                            prepared=self._prepare(project,state)
+                        detail=prepared.pop(token)
+                        evaluate=detail is not None
+                        if evaluate:
+                            base=detail
+                elif self.batched and base['hasInterceptor']:
+                    base=self.source.provider.resolve(base)
                 hit, checks = None, 0
-                if base['valid'] and base['inhabited']:
+                if evaluate:
                     with self.lock:
                         if self.running.get(project) is not state:
                             return
@@ -403,7 +564,10 @@ class Jobs:
                     job['hits'] += int(hit is not None)
                     job['checks'] += checks
                     job['round'] = (job['done'] - 1) // search['batchSize'] + 1
-                    job['speed'] = round((job['done']-first) / max(.001, now-started), 1)
+                    if self.streaming:
+                        self.rates[project].add(now)
+                    else:
+                        job['speed'] = round((job['done']-first) / max(.001, now-started), 1)
                     job['scopeRemaining'] -= 1
                     if left is not None:
                         job['remaining'] -= 1
@@ -418,11 +582,11 @@ class Jobs:
                             self._finish(project, 'done')
                             self._publish(project, hit)
                             return
-                    if hit is not None or job['done'] % batch == 0 or now-saved >= interval:
+                        self.pending_events.setdefault(project,[]).append(dict(portal=hit['portal']))
+                    if ((hit is not None and not self.streaming) or job['done'] % batch == 0
+                            or now-saved >= interval):
                         row['progress'] = sampler.dump()
-                        self.store.save(row)
-                        if hit is not None:
-                            self._publish(project, hit)
+                        self._checkpoint(project,row)
                         saved = now
         except Exception:
             with self.lock:

@@ -242,6 +242,7 @@ const supercharge=(()=>{
     if(report.state==='failed')return report.reason||'定位未完成，请稍后重试。'
     if(report.counts[shape]&&$('scNatural').checked)return names[shape]+' 暂无天然 S 级，取消勾选可查看全部初始等级。'
     if(task)return modes[report.state]+'，发现'+names[shape]+'后会在这里显示。'
+    if(report.state==='done'&&!report.scanned)return '该星球暂未检测到可定位的拦截机坠毁点，请换一颗不谐星球。'
     const scope=report.state==='cancelled'?'扫描已停止。已检查的 ':'本星球全部 '
     const other=tabs.filter(t=>report.counts[t]).map(t=>names[t])
     return scope+number(report.scanned)+' 个候选点中未发现'+names[shape]+'。'+
@@ -416,5 +417,5 @@ const supercharge=(()=>{
       render()
     }
   }
-  return {setup,open}
+  return {setup,open,grid}
 })()

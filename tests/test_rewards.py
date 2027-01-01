@@ -97,7 +97,7 @@ class Rewards(unittest.TestCase):
         pid,row=self.run_job([3]*100)
         oldest=row['hits'][0]['portal']
         doc=row['doc']
-        doc['filter']['prefer']=[dict(id='jets.2',weight=1)]
+        doc['filter']['prefer']=[dict(id='body.spine',weight=1)]
         doc['search'].update(mode='continuous',stopRule='any')
         self.api(dict(action='start',id=pid,doc=doc))
         end=monotonic()+5
@@ -110,6 +110,17 @@ class Rewards(unittest.TestCase):
         self.assertNotIn(oldest,[h['portal'] for h in kept['hits']])
         self.assertEqual(kept['hits'][-1]['tier'],'purple')
         self.assertEqual(kept['hits'][:-1],row['hits'][1:])
+
+    def test_archived_preference_projection_does_not_mutate_snapshot(self):
+        from src.search.projects import _display_hit
+        jet=dict(id='jets.1',weight=2,met=False)
+        tank=dict(id='landing.tank',weight=1,met=True)
+        saved=dict(score=1/3,preferences=[jet,tank])
+        shown=_display_hit(saved,True)
+        self.assertEqual((shown['preferences'],shown['score'],shown['tier']),([tank],1,'rainbow'))
+        self.assertEqual(saved,dict(score=1/3,preferences=[jet,tank]))
+        shown=_display_hit(dict(score=0,preferences=[jet]),False)
+        self.assertEqual((shown['preferences'],shown['score'],shown['tier']),([],None,'gold'))
 
     def test_server_routes_paint_sets_and_part_attitude(self):
         import http.client
@@ -144,13 +155,13 @@ def live_check():
     try:
         key,_=parse('60A7997DFD2A')
         base=source.base(key)
-        for preferences,expected in [([],('gold',None)),(['jets.1'],('purple',0)),
-                                     (['jets.1','jets.11'],('gold',.5)),(['jets.11'],('rainbow',1))]:
+        for preferences,expected in [([],('gold',None)),(['landing.basic'],('purple',0)),
+                                     (['landing.basic','landing.tank'],('gold',.5)),(['landing.tank'],('rainbow',1))]:
             rule=blank()['filter']
             rule['prefer']=[dict(id=k,weight=1) for k in preferences]
             hit=verify(source,key,base,rule).hit
             assert (hit['tier'],hit['score'])==expected
-            assert [p['met'] for p in hit['preferences']]==[k=='jets.11' for k in preferences]
+            assert [p['met'] for p in hit['preferences']]==[k=='landing.tank' for k in preferences]
             print(hit['portal'],hit['tier'],hit['score'],flush=True)
         with TemporaryDirectory() as tmp,serve(lambda _:None,tmp,source) as server:
             api=server.dispatch

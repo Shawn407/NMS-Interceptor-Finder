@@ -30,14 +30,13 @@
   },
   "filter": {
     "must": [
-      "wing.longFlipWithFin",
-      "jets.11"
+      "wing.longFlipWithFin"
     ],
     "absentGroups": [],
     "exclude": [],
     "prefer": [
       {
-        "id": "hull.black",
+        "id": "SENTINELPROC.OVERLAY=3",
         "weight": 5
       },
       {

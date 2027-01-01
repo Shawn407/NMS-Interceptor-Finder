@@ -15,12 +15,15 @@ class GuidedUI(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / 'src/ui/static'
         html = (root / 'index.html').read_text('utf8')
         script = (root / 'app.js').read_text('utf8')
-        for identifier in ('prevStep','nextStep','jetLock','tools','lucky','finalName'):
+        for identifier in ('prevStep','nextStep','legacyJets','tools','lucky','finalName'):
             self.assertIn('id="'+identifier+'"',html)
         for label in ('驾驶舱与眼型','主翼与上翼','下翼与起落架','侧裙与机鼻','背脊与顶部小翼','涂装与材质','总览与保存目标','最好留空','多选几个'):
             self.assertIn(label,script)
         for rule in ('any','gold','rainbow','none'):
             self.assertGreaterEqual(html.count('value="'+rule+'"'),2)
+        self.assertNotIn('jetLock', html+script)
+        self.assertNotIn('喷口数。未选部位',html)
+        self.assertNotIn('flightIds(await packet',script)
         self.assertNotRegex(script, r'\b(?:prompt|confirm)\(')
 
 
@@ -138,8 +141,8 @@ def guided_edge():
                 p.click('#prevStep')
                 next_step(7)
                 until(p,'jets.length>0',50)
-                p.check('#jetLock')
-                until(p,"state.doc.filter.must.includes('jets.'+jets.length)")
+                assert not p.locator('#jetLock').count()
+                assert not p.evaluate("state.doc.filter.must.some(x=>x.startsWith('jets.'))")
                 if not heavy:
                     assert len(p.evaluate('state.doc.filter.absentGroups'))>=5
                 else:
@@ -207,8 +210,7 @@ def browser_check(real=False):
             p.click('#steps [data-step="7"]')
             p.click('#lockShape')
             until(p,'document.getElementById("shapeAdvice").hidden && state.doc.filter.must.length>=3')
-            if real:
-                assert 'jets.1' in p.evaluate('state.doc.filter.must')
+            assert not p.evaluate("state.doc.filter.must.some(x=>x.startsWith('jets.'))")
             p.click('#undo')
             until(p,'state.doc.filter.must.length===0')
             p.click('#steps [data-step="1"]')

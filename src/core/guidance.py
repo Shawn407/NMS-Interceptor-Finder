@@ -2,7 +2,7 @@
 
 Count each legal branch once. Shared ancestors and mutually exclusive mounts
 are conditional choices, not independent rolls. A descriptor has no evidence
-for the distribution of jet counts or for correlations in the game's RNG.
+for correlations in the game's RNG.
 The time bands are orientation only, never a probability or a countdown.
 """
 from collections import defaultdict
@@ -10,13 +10,9 @@ from copy import deepcopy
 from itertools import product
 from math import prod
 
-from .match import _LEGACY, _LEGACY_PATHS, EMPTY_GROUPS, NAMES, evidence
+from .match import _LEGACY, _LEGACY_PATHS, EMPTY_GROUPS, NAMES, evidence, effective_rule
+from .paint import PRIMARY, SECONDARY, OVERLAY, BASE
 
-
-PRIMARY = 'Paint.Primary'
-SECONDARY = 'Paint.Alternative1'
-OVERLAY = 'SENTINELPROC.OVERLAY'
-BASE = 'SENTINELPROC.BASE'
 # SENTINELPROC stacks FIXED over OVERLAY over BASE. Layer 1 is opaque,
 # layer 3 exposes only parts of BASE. The seed still has a primary swatch.
 _OVERLAY_EFFECTS = {
@@ -29,6 +25,7 @@ FIELDS = ('must', 'absentGroups', 'exclude')
 
 
 def hard_count(rule):
+    rule = effective_rule(rule)
     return sum(len(rule.get(k, ())) for k in FIELDS) + sum(
         group['mode'] != 'prefer' for group in rule.get('paint', ()))
 
@@ -195,6 +192,12 @@ class Guidance:
             and self.channels.get(PRIMARY) == {BASE: ['1']}
             and self.channels.get(SECONDARY) == {OVERLAY: ['4']}
         ) else {}
+        # Keep the raw activation conditions intact for preview and editing.
+        # Search also accounts for paint hidden under opaque material layers.
+        if self.overlay_effects and all(o.get('paintVisibility') for o in overlays):
+            for path in (PRIMARY, SECONDARY):
+                visible = [o['optionId'] for o in overlays if o['paintVisibility'][path] != '隐藏']
+                self.channels[path] = {**self.channels[path], OVERLAY: visible}
         primary = set(self.paint.get(PRIMARY, {}).values())
         self.distinct = len(primary) > 1 and primary == set(self.paint.get(SECONDARY, {}).values())
         self.empty = {}
@@ -246,7 +249,7 @@ class Guidance:
         advice = dict(allowedOverlays=allowed, canExcludeOrange=False, orangeHint='')
         if not self.overlay_effects or PRIMARY not in locked or '1' not in allowed:
             return advice
-        hint = '主漆只核对色号，固定哨兵橙会完全盖住主漆。'
+        hint = '固定哨兵橙会完全盖住主漆，选中的主漆色号无法显示。'
         if allowed == ['1']:
             vetoes = set(rule['exclude'] + rule['absentGroups'])
             for g in rule.get('paint', ()):
@@ -298,16 +301,18 @@ class Guidance:
         if SECONDARY in locked:
             active = self.channels.get(SECONDARY, {}).get(OVERLAY)
             if active and pool.get(OVERLAY, set()) - set(active):
-                if not pool[OVERLAY].intersection(active) and groups.get(SECONDARY, {}).get('mode') == 'must':
+                if not pool[OVERLAY].intersection(active):
                     problems.append('选中的覆盖层都不显示副漆。放宽覆盖层或把副漆改成「最好有」。')
                 else:
                     warnings.append('部分覆盖层不显示副漆。锁死副漆会更难出货，建议改成「最好有」。')
 
         if self.overlay_effects and locked.intersection((PRIMARY, OVERLAY)):
             visible = pool[OVERLAY]
-            if groups.get(SECONDARY, {}).get('mode') == 'must':
+            if SECONDARY in locked:
                 visible = visible.intersection(self.channels[SECONDARY][OVERLAY])
-            if '1' in visible and advice['orangeHint']:
+            if PRIMARY in locked and visible and visible.isdisjoint(self.channels[PRIMARY].get(OVERLAY, visible)):
+                problems.append('固定哨兵橙盖住主漆，无法命中主漆条件。请排除固定橙或放宽主漆。')
+            elif '1' in visible and advice['orangeHint']:
                 warnings.append(advice['orangeHint'])
             else:
                 masked = [f'覆盖层 {i} {self.overlay_effects[i][1]}' for i in ('1', '3') if i in visible]
@@ -316,17 +321,21 @@ class Guidance:
 
         # Each material switch is counted once, even if it gates several
         # channels. A disabled channel passes an exclusion but never a must.
-        switches = sorted({s for path in groups for s in self.channels.get(path, {}) if s in pool})
+        gated = self.channels.keys() & constrained
+        switches = sorted({s for path in gated for s in self.channels[path] if s in pool})
         total = 0
         for values in product(*(sorted(pool[s]) for s in switches)):
             selected = dict(zip(switches, values))
             active = pool.copy()
-            for p in self.channels.keys() & groups.keys():
-                group = groups[p]
+            for p in gated:
                 if any(selected.get(s) not in choices for s, choices in self.channels[p].items()):
-                    if group['mode'] == 'must':
-                        active[p] = set()
+                    # Hidden swatches never satisfy must. A veto against
+                    # invisible paint leaves every native index available.
+                    active[p] = set() if p in locked else set(self.paint[p].values())
                     continue
+                if p not in groups:
+                    continue
+                group = groups[p]
                 entries = {self.paint[p].get(k) for k in group['keys']}
                 active[p] = pool[p] & entries if group['mode'] == 'must' else pool[p] - entries
             share = prod((1 if p in switches else len(options)) / len(self.paint[p])
@@ -375,6 +384,7 @@ class Guidance:
                                   if k in self.labels and k not in self.colour_paths))
 
     def assess(self, rule, errors):
+        rule = effective_rule(rule)
         warnings, problems, costs = [], [], []
         fraction, paint = self._colours(rule, costs, warnings, problems)
         previous = 1
@@ -399,13 +409,10 @@ class Guidance:
         count = hard_count(rule)
         if count > 5:
             warnings.append(f'已锁定 {count} 项。建议只留 3～5 项，把小部件改成「最好有」。')
-        notes = []
-        if any(k.startswith('jets.') for k in rule['must'] + rule['exclude']):
-            notes.append('喷口数还会筛掉一些船，分支估算未计入这项。')
         level, estimate = _level(0 if problems else fraction * previous)
         factors = list(dict.fromkeys(label for _, label in sorted(costs, key=lambda x: -x[0])))
         return dict(level=level, estimate=estimate, hardCount=count, factors=factors[:3], paint=paint,
-                    warnings=warnings, notes=notes, conflicts=problems, canRelax=rule != self.relax(rule))
+                    warnings=warnings, notes=[], conflicts=problems, canRelax=rule != self.relax(rule))
 
     def _priority(self, key):
         if key in ('wing.lowerSurface', 'wing.upperSurface') or self.colour_paths.get(key) == PRIMARY:
@@ -432,6 +439,7 @@ class Guidance:
 
     def relax(self, rule):
         """Soften existing locks only. Never promote previews or change a veto."""
+        rule = effective_rule(rule)
         out = deepcopy(rule)
         preferences = {p['id'] for p in out['prefer']}
         # Exclusions are deliberate vetoes. Never invert them into preferences.

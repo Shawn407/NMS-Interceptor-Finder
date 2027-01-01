@@ -26,7 +26,10 @@ class CardAssets(unittest.TestCase):
                 self.assertLess(html.index('/cards.js'),html.index('/app.js'))
                 self.assertIn('/cards.css',html)
                 self.assertIn('id="lucky"',html)
-                self.assertIn('IntersectionObserver',read('/cards.js','text/javascript'))
+                cards=read('/cards.js','text/javascript')
+                self.assertIn('IntersectionObserver',cards)
+                self.assertNotIn('jetCount',cards)
+                self.assertIn('paintVisibility',cards)
                 css=read('/cards.css','text/css')
                 self.assertIn('goldSweep',css)
                 self.assertIn('prefers-reduced-motion',css)
@@ -37,9 +40,9 @@ class CardAssets(unittest.TestCase):
 def _tiers(server,source):
     """Score three verified systems under explicit preferences, in temporary storage only."""
     entries=[
-        ('206B9A7DFD2A',['jets.1'],'purple'),
+        ('206B9A7DFD2A',['landing.basic'],'purple'),
         ('60A7997DFD2A',['landing.tank','eye.single'],'gold'),
-        ('216D777E0A2A',['jets.1'],'rainbow'),
+        ('216D777E0A2A',['landing.basic'],'rainbow'),
     ]
     for code,preferences,tier in entries:
         doc=blank()

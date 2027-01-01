@@ -1,6 +1,5 @@
 """Local bridge. The isolated process never receives a path, fixture or expected seed."""
 from base64 import b64decode
-from colorsys import rgb_to_hsv
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
@@ -9,10 +8,44 @@ from math import isfinite
 from pathlib import Path
 from struct import unpack
 from . import process as worker_tree
-from threading import Lock
+from threading import Condition, Lock
+from contextlib import contextmanager
 
-from .region import check_proof
+import sys
 from .installation import find_game, verify_build, BUILD, BANKS
+
+if __package__.startswith('src.'):
+    from ..core.paint import annotate_sentinel, profile
+else:
+    from core.paint import annotate_sentinel, profile
+
+
+class ModelQueue:
+    """One pipe. Let pending structure and palette reads go before new meshes."""
+    def __init__(self):
+        self.condition = Condition()
+        self.waiting = 0
+        self.busy = False
+
+    @contextmanager
+    def turn(self, op):
+        priority = op in ('structure','paint','bioStructure','bioPaint')
+        with self.condition:
+            if priority:
+                self.waiting += 1
+                self.condition.notify_all()
+            try:
+                self.condition.wait_for(lambda: not self.busy and (priority or not self.waiting))
+                self.busy = True
+            finally:
+                if priority:
+                    self.waiting -= 1
+        try:
+            yield
+        finally:
+            with self.condition:
+                self.busy = False
+                self.condition.notify_all()
 
 
 class Private:
@@ -25,17 +58,13 @@ class Private:
     domain='欧几里得普通模式，X/Z −2048…2047，Y −128…127，抽卡 1…767，指定门码另查已解锁的紫色星系'
     unsupported={'hull.black'}
 
-    def __init__(self,root,executable=None,*,role=None):
-        self.role=role or ('model' if type(self) is LocalModel else 'direct')
+    def __init__(self,root,executable=None):
         self.root=Path(root)
-        self.executable=executable or self.root/'env/Scripts/python.exe'
-        self.portal_check=executable is None and type(self) is Private
-        self.encounter_check=self.portal_check
-        if executable is not None:
-            self.version='5b02525-readonly-1'
+        self.executable=executable or sys.executable
+        self.local=executable is None
         self.process=None
         self.guard=Lock()
-        self.bus=Lock()
+        self.bus=ModelQueue()
         self.serial=0
         self.closed=False
         self.io=ThreadPoolExecutor(max_workers=1)
@@ -58,17 +87,19 @@ class Private:
 
     def request(self,op,**payload):
         epoch=self.serial
-        with self.bus:
+        with self.bus.turn(op):
             with self.guard:
                 if self.closed or epoch!=self.serial:
                     raise InterruptedError('查询已取消')
                 if not self.process:
+                    # Embedded Python ignores cwd and PYTHONPATH. Add only our
+                    # private asset modules. Never import from a downloaded ZIP.
                     entry=['worker.py']
-                    if self.portal_check or type(self) is LocalModel:
-                        entry=['-c',"import runpy,sys;runpy.run_path(sys.argv[1],run_name='__main__')",
-                               str(Path(__file__).resolve().with_name('region.py')),self.role]
+                    if self.local:
+                        entry=['-c',"import sys;sys.path[:0]=sys.argv[1:];import worker;worker.main()",
+                               str(self.root),str(Path(__file__).resolve().parent)]
                     self.process=worker_tree.start(
-                        [self.executable,'-E','-s','-B','-u','-X','utf8',*entry],self.root)
+                        [self.executable,'-s','-B','-u','-X','utf8',*entry],self.root)
                 p=self.process
             try:
                 p.stdin.write(json.dumps(dict(op=op,**payload),allow_nan=False).encode()+b'\n')
@@ -89,64 +120,9 @@ class Private:
                     self._stop()
                 raise
 
-    def _query(self,op,key):
-        row=self.request(op,key=key)
-        row['address']=tuple(row['address'])
-        if self.portal_check:
-            check_proof(key,row)
-        return row
-
-    def base(self,key):
-        return self._query('base',key)
-
-    def confirm(self,key):
-        return self._query('confirm',key)
-
-
-def source_digest(files):
-    """A checkout with Windows line endings has the same source identity."""
-    from hashlib import sha256
-    digest=sha256()
-    for name,path in sorted(files.items()):
-        digest.update(name.encode())
-        digest.update(sha256(path.read_bytes().replace(b'\r\n',b'\n')).digest())
-    return digest.hexdigest()
-
-
-def helper_digest(root):
-    from hashlib import sha256
-    if root.resolve(strict=True)!=root.absolute():
-        raise ValueError('引擎安装目录不符')
-    exe=root/'env/Scripts/python.exe'
-    stamp=root/'launcher.sha256'
-    files={}
-    for folder in (root,root/'shapes',root/'systems'):
-        for path in folder.glob('*.py'):
-            files[path.relative_to(root).as_posix()]=path
-    for path in [exe,stamp,*files.values()]:
-        if path.resolve(strict=True)!=path.absolute() or not path.is_file():
-            raise ValueError('引擎文件路径不符')
-    if sha256(exe.read_bytes()).hexdigest()!=stamp.read_text(encoding='ascii').strip():
-        raise ValueError('引擎解释器已改变')
-    return source_digest(files)
-
-
-PACKAGE_ID='e3b0da68a3a275657449a4599f22bc12c3398ac930a90ed01a9e481b63d39fad'
-
 
 def _tone(rgb):
-    """An approximate label for the swatch, never evidence for matching."""
-    hue,saturation,value=rgb_to_hsv(*(v/255 for v in rgb))
-    if saturation<.08:
-        return '雪白' if value>.93 else '银白' if value>.8 else '深灰' if value<.48 else '灰色'
-    hue*=360
-    family=next(name for end,name in (
-        (9,'红'),(21,'橘红'),(38,'橙'),(49,'金黄'),(67,'黄'),(93,'黄绿'),
-        (146,'绿'),(171,'青绿'),(194,'青'),(210,'天蓝'),(247,'蓝'),
-        (282,'紫'),(318,'紫红'),(347,'玫红'),(361,'红')) if hue<end)
-    if saturation<.27:
-        return ('浅' if value>.8 else '灰')+family
-    return ('深' if value<.6 else '浅' if saturation<.51 else '')+family+'色'
+    return profile(rgb)['label']
 
 
 _PART_NAMES={
@@ -209,7 +185,9 @@ def _swatch_names(row):
     labels=[]
     for i,option in enumerate(row['options'],1):
         if option.get('rgb'):
-            labels.append(_tone(option['rgb'][:3]))
+            colour=profile(option['rgb'][:3])
+            option.update(hex=colour['hex'],tone=colour['label'],family=colour['family'])
+            labels.append(colour['label'])
         else:
             labels.append(option.get('name') or f'{row["name"]} {i}')
     counts=Counter(labels)
@@ -240,11 +218,24 @@ def _tip_light(packet,path,material):
 
 
 class LocalModel(Private):
+    def resolve(self,seed):
+        return self.request('appearance',seed=seed)
+
+    def batch(self,op,seeds):
+        if not seeds:
+            return []
+        items=self.request(op,seeds=seeds)['items']
+        if [seed for seed,_ in items]!=seeds or not all(isinstance(value,dict) for _,value in items):
+            raise ValueError('部件或涂装结果与请求不符')
+        return [value for _,value in items]
+
     def prepare(self):
         if __package__.startswith('src.'):
             from ..core.catalogue import expand
+            from ..core.match import prepare_catalogue
         else:
             from core.catalogue import expand
+            from core.match import prepare_catalogue
         self.build=BUILD
         self.rows=expand(self.request('catalogue'))
         names=dict(zip(('PIT LIGHTS TOPFLAP WINGS WINGSO VAR EXTRAWINGS TYPE AXWINGSS JETTOP EXWINGS TIPLIGHTS4 TOPJETS '
@@ -269,6 +260,9 @@ class LocalModel(Private):
                     o['name']=_part_name(row,o,i)
             else:
                 _swatch_names(row)
+        annotate_sentinel(self.rows)
+
+        self.catalogue_index=prepare_catalogue(self.rows)
 
     @cached_property
     def _fold_light(self):
@@ -304,10 +298,7 @@ class LocalModel(Private):
 
 def installed_source(root):
     from .source import Source
-    if not (root/'worker.py').is_file():
-        offline=Source()
-        offline.reason='未安装本机只读引擎，请按说明安装。当前使用离线工坊。'
-        return offline
+    from .bootstrap import verified_executable
     game=find_game()
     if game is None:
         offline=Source()
@@ -320,24 +311,24 @@ def installed_source(root):
         offline.status='incompatible'
         offline.reason='未识别此游戏程序或资源包版本，已停用真实查询。'
         return offline
-    engine=Private(root)
-    model=LocalModel(root)
+    model=LocalModel(Path(__file__).resolve().parents[1]/'engine')
     try:
-        if helper_digest(root)!=PACKAGE_ID:
-            raise ValueError
-        info=model.request('hello')
-        if info!={'build':BUILD,'manifest':BANKS}:
+        if model.request('hello')!={'build':BUILD,'manifest':BANKS}:
             raise ValueError
         model.prepare()
         from .glyphs import load
-        model.glyphs=load(root,model.executable)
+        model.glyphs=load(model.root,model.executable)
         if len(model.rows)!=100 or sum(len(r['options']) for r in model.rows)!=407:
             raise ValueError
     except (OSError,ValueError,RuntimeError,KeyError,TypeError):
-        engine.close()
         model.close()
         offline=Source()
         offline.status='unverified'
-        offline.reason='本机只读引擎初始化失败，请核对安装版本与依赖。当前使用离线工坊。'
+        offline.reason='本机模型读取失败，请核对游戏版本与桌面包是否完整。'
         return offline
-    return Source(engine,BUILD,BUILD,True,model)
+    if not verified_executable(root):
+        offline=Source(None,BUILD,BUILD,True,model)
+        offline.reason='可直接使用原生工坊。寻船和增压定位需单独配置计算引擎。'
+        return offline
+    from .pool import Pool
+    return Pool(root,model=model).source('lookup',model)

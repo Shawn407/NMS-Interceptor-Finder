@@ -9,6 +9,15 @@ def load(name):
 
 
 class Matching(unittest.TestCase):
+    def test_black_wing_preset_rewards_the_material_not_a_guessed_black_paint(self):
+        rule=load('examples/long-flip')['filter']
+        for layer in ('1','2','3','4'):
+            data=evidence(dict(colours={'SENTINELPROC.OVERLAY':layer}))
+            data.update({key:True for key in rule['must']})
+            data.update({'eye.single':False,'jaw.twinFang':False})
+            self.assertNotIn('hull.black',data)
+            self.assertEqual(match(rule,data),(True,.5 if layer=='3' else 0))
+
     def test_eye_and_jaw(self):
         for pit,lamp,single in [('_PIT_B','_LIGHTS_H1',True),('_PIT_C','_LIGHTS_H',True),
                                 ('_PIT_B','_LIGHTS_C1',False),('_PIT_C','_LIGHTS_NULL',False)]:
@@ -82,7 +91,8 @@ class Matching(unittest.TestCase):
     def test_compact_requires_positive_empty_slot_evidence(self):
         """Synthetic alternatives to the two independently verified empty wing paths."""
         rule=load('examples/compact-basic')['filter']
-        self.assertEqual(set(rule['must']),{'landing.basic','jets.1'})
+        self.assertEqual(set(rule['must']),{'landing.basic'})
+        rule['must'].append('jets.1')  # An imported pre-3A+ copy keeps its metadata.
         self.assertEqual(set(rule['absentGroups']),{'wing.upperSurface','wing.lowerSurface',
                          'wing.skirt','body.spine','body.topFlap'})
         for path,substitutions in [
@@ -94,13 +104,59 @@ class Matching(unittest.TestCase):
             def verdict(ids,count=1):
                 return match(rule,evidence(dict(parts=ids,deepCatalogue=True,jetCount=count)))[0]
             self.assertIs(verdict(parts),True)
-            self.assertIs(verdict(parts,3),False)
-            self.assertIsNone(verdict(parts,None))
+            self.assertIs(verdict(parts,3),True)
+            self.assertIs(verdict(parts,None),True)
             for key,other in substitutions.items():
                 with self.subTest(path=path,key=key):
                     partial=[p for p in parts if p!=key]
                     self.assertIsNone(verdict(partial))
                     self.assertIs(verdict(partial+[other]),False)
+
+    def test_old_nozzle_selectors_preserve_documents_but_never_filter_or_score(self):
+        from src.core.match import effective_rule, missing_hard, preference_details
+        from src.core.design import normalize
+        from copy import deepcopy
+        doc=load('examples/compact-basic')
+        rule=doc['filter']
+        rule.update(must=['jets.11','jets.1','landing.basic'],exclude=['jets.11'],
+                    absentGroups=['jets.1'],prefer=[dict(id='jets.1',weight=5),dict(id='eye.single',weight=1)])
+        before=deepcopy(doc)
+        data={'landing.basic':True,'eye.single':True}
+        self.assertEqual(match(rule,data),(True,1))
+        self.assertFalse(conflicts(rule))
+        self.assertFalse(missing_hard(rule,data))
+        self.assertEqual(preference_details(rule,data),[dict(id='eye.single',weight=1,met=True)])
+        self.assertEqual(effective_rule(rule)['must'],['landing.basic'])
+        self.assertEqual(normalize(doc)['filter'],before['filter'])
+        self.assertEqual(doc,before)
+        self.assertEqual(unresolved(dict(rule,must=['jets.broken']),[]),['jets.broken'])
+
+    def test_indexed_colour_visibility_blocks_hidden_must_and_preference(self):
+        from src.core.match import prepare_catalogue, colour_key
+        paint,overlay='Paint.Primary','SENTINELPROC.OVERLAY'
+        rows=[dict(kind='colour',path=overlay,options=[
+                  dict(optionId='1',paintVisibility={paint:'隐藏'}),
+                  dict(optionId='3',paintVisibility={paint:'局部'})]),
+              dict(kind='colour',path=paint,options=[],activeWhen={'SENTINELPROC.BASE':['1']})]
+        index=prepare_catalogue(rows)
+        colour=dict(palette='Paint',channel='Primary',index=0,material='SENTINELPROC.BASE',
+                    regions=['body'],optionId='0')
+        key=colour_key(paint,colour)
+        rule=dict(must=[key],exclude=[],absentGroups=[],prefer=[])
+        group=dict(path=paint,keys=[key],mode='must')
+        for layer,expected in [('1',False),('3',True)]:
+            row=dict(colours={paint:colour,overlay:layer,'SENTINELPROC.BASE':'1'})
+            facts=evidence(row,index)
+            self.assertEqual(facts,evidence(row,rows))
+            self.assertIs(match(rule,facts)[0],expected)
+            self.assertIs(match(dict(rule,must=[],exclude=[key]),facts)[0],not expected)
+            self.assertIs(match(dict(rule,must=[],paint=[group]),facts)[0],expected)
+            self.assertEqual(match(dict(rule,must=[],prefer=[dict(id=key,weight=2)]),facts),(True,float(expected)))
+            self.assertEqual(match(dict(rule,must=[],paint=[dict(group,mode='prefer')]),facts),(True,float(expected)))
+            legacy=evidence(dict(colours={paint:'0',overlay:layer,'SENTINELPROC.BASE':'1'}),index)
+            self.assertIs(match(dict(rule,must=[paint+'=0']),legacy)[0],expected)
+        missing=evidence(dict(colours={paint:colour,'SENTINELPROC.BASE':'1'}),index)
+        self.assertIsNone(match(rule,missing)[0])
 
     def test_oracle(self):
         for case in load('tests/fixtures/expectations')['presetCases']:
@@ -240,55 +296,30 @@ def catalogue_live():
                 worker.close()
 
 
-def _single_jet(mesh):
-    """Count physical engine components in the flight mesh independently of the emitter list."""
-    from base64 import b64decode
-    from struct import iter_unpack
-    jets=[b for b in mesh['batches'] if b['material'].startswith('ENGINEJET')]
-    assert len(jets)==1 and jets[0]['glow']
-    jet=jets[0]
-    points=list(iter_unpack('<fff',b64decode(jet['positions'])))
-    edges={}
-    for tri in iter_unpack('<III',b64decode(jet['indices'])):
-        vertices={points[i] for i in tri}
-        for vertex in vertices:
-            edges.setdefault(vertex,set()).update(vertices)
-    assert edges
-    reached=set()
-    todo={next(iter(edges))}
-    while todo:
-        vertex=todo.pop()
-        reached.add(vertex)
-        todo.update(edges[vertex]-reached)
-    assert reached==set(edges),'separate nozzle components'
-    center=[(max(axis)+min(axis))/2 for axis in zip(*reached)]
-    assert len(mesh['centers'])==1 and max(abs(x-y) for x,y in zip(center,mesh['centers'][0]))<.0001
-
-
 def _inspect_compact(src,hit,rule):
-    """Read the system again using only the coordinates, then inspect the actual geometry."""
+    """Replay only the coordinates and check every selected path against native data."""
     from src.core.catalogue import available,invalid
     from src.search.verify import parse
     code=hit['portal']
     key,index=parse(code)
-    base=src.base(key)
-    full=src.confirm(key)
-    for row in (base,full):
-        assert row['valid'] and row['inhabited'] and row['hasInterceptor']
-        for field in ('seed','parts','selections'):
-            assert row[field]==hit[field],(code,field)
-    assert full['colours']==hit['colours']
-    x,y,z,i=key
-    planets=[p for p in full['planets'] if p['dissonant']]
-    codes=sorted(f"{p['index']}{i:03X}{y&255:02X}{z&4095:03X}{x&4095:03X}" for p in planets)
-    assert codes==hit['portals'] and code in codes and index==hit['planetIndex']
+    full=src.base(key)
+    assert full['valid'] and full['inhabited'] and full['hasInterceptor']
+    for field in ('seed','parts','selections','colours'):
+        assert full[field]==hit[field],(code,field)
+    from src.search.verify import scan_targets
+    targets,_,_=scan_targets(key,full['planets'],True)
+    assert sorted(targets)==hit['portals'] and code in targets and index==hit['planetIndex']
     selected={s['path']:s['optionId'] for s in full['selections']}
     rows=src.model.rows
     assert not invalid(rows,selected)
     assert set(selected)=={r['path'] for r in available(rows,selected) if r['kind']=='part'}
     assert list(selected.values())==full['parts']
-    required={'_SKIRT_':'_SKIRT_B','_SKIRT_/_SKIRT_B/_SKIRTWINGS_':'_SKIRTWINGS_NULL',
-              '_SKIRT_/_SKIRT_B/_ENGINE_':'_ENGINE_NULL2','_TOPFLAP_':'_TOPFLAP_NULL'}
+    required={'_TOPFLAP_':'_TOPFLAP_NULL'}
+    if selected['_SKIRT_']=='_SKIRT_B':
+        required.update({'_SKIRT_/_SKIRT_B/_SKIRTWINGS_':'_SKIRTWINGS_NULL',
+                         '_SKIRT_/_SKIRT_B/_ENGINE_':'_ENGINE_NULL2'})
+    else:
+        assert selected['_SKIRT_']=='_SKIRT_A',code
     wing=selected['_WINGS_']
     if wing=='_WINGS_V':
         required.update({'_WINGS_/_WINGS_V/_WINGSO_':'_WINGSO_NULL',
@@ -297,18 +328,12 @@ def _inspect_compact(src,hit,rule):
         assert wing=='_WINGS_H',code
         required['_WINGS_/_WINGS_H/_WINGS1_']='_WINGS1_NULL'
     assert all(selected[p]==oid for p,oid in required.items()),(code,selected)
-    assert len(full['flightEmitters'])==hit['jetCount']==1
-    for flight in (True,False):
-        mesh=src.mesh(full['selections'],full['colours'],flight)
-        assert mesh['batches'] and mesh['flightEmitters']==full['flightEmitters']
-        assert all(not b['path'] or b['path'].split('/')[0]=='_PIT_' for b in mesh['batches']),code
-        if flight:
-            _single_jet(mesh)
+    assert 'flightEmitters' not in full and 'jetCount' not in hit
     facts=evidence(hit)
     assert all(facts[k] is True for k in rule['must'])
     assert all(facts[k] is False for k in rule['absentGroups'])
     assert match(rule,facts)[0] is True
-    print('verified',code,key,hit['seed'],wing,len(selected),'single jet',flush=True)
+    print('verified',code,key,hit['seed'],wing,len(selected),selected['_SKIRT_'],flush=True)
 
 
 def compact_live(portals=(),timeout=1200):
@@ -344,7 +369,7 @@ def compact_live(portals=(),timeout=1200):
                 hits=api('results',id=pid,doc=doc)['items']
                 known={row['portal'][1:] for row in load('tests/fixtures/euclid')['samples']}
                 assert len({h['portal'][1:] for h in hits}-known)>=2
-                print('random',stopped['done'],'checked',stopped['checks'],'rechecks',
+                print('random',stopped['done'],'checked',stopped['checks'],'checks',
                       [h['portal'] for h in hits],flush=True)
             for hit in hits:
                 _inspect_compact(src,hit,doc['filter'])

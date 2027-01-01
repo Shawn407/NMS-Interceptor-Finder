@@ -67,15 +67,33 @@ class Verification(unittest.TestCase):
         self.assertIn('背脊',v.reason)
         original=self.row
         self.row=dict(original,flightEmitters=[])
-        missing=verify(self,key,base,dict(rules,must=['jets.1'],absentGroups=[]))
-        self.assertIn('喷口',missing.reason)
-        self.assertIn('jets.1',missing.reason)
+        hit=verify(self,key,base,dict(rules,must=['jets.1'],absentGroups=[])).hit
+        self.assertIsNotNone(hit)
+        self.assertNotIn('jetCount',hit)
         self.row=original
         for biome in ('Weird','Exotic','Glitch','Dead','Airless','Waterworld','Gas giant'):
             self.row['planets'][0].update(biome=biome)
             self.assertEqual(verify(self,key,base,rules).kind,'empty',biome)
         self.row['planets'][0].update(biome='UnseenFutureBiome')
         self.assertEqual(verify(self,key,base,rules).kind,'provider_error')
+
+    def test_complete_cli_item_requires_no_second_request_or_flight_geometry(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        self.provider=SimpleNamespace(stream_verified=True)
+        self.confirm=Mock(side_effect=AssertionError('unexpected second request'))
+        key,_=parse('2221997E2D2B')
+        row=dict(address=key,valid=True,inhabited=True,seed='0x0000000000000001',build=self.build,
+                 parts=['A'],selections=[dict(path='pit',optionId='A')],colours={'X':'3'},
+                 planets=[dict(index=2,dissonant=True)])
+        rules=dict(must=['jets.3'],exclude=[],absentGroups=[],prefer=[dict(id='jets.2',weight=1)])
+        hit=verify(self,key,row,rules).hit
+        self.assertEqual((hit['score'],hit['tier'],hit['preferences']),(None,'gold',[]))
+        self.assertNotIn('jetCount',hit)
+        for change in [dict(address=(0,0,0,1)),dict(parts=[]),dict(selections=[]),
+                       dict(colours={}),dict(planets=[])]:
+            self.assertEqual(verify(self,key,dict(row,**change),rules).kind,'provider_error')
+        self.confirm.assert_not_called()
 
     def test_double_check(self):
         key,p=parse('2221997E2D2B')
@@ -93,6 +111,8 @@ class Verification(unittest.TestCase):
         # A missing hard fact cannot consume a search address.
         self.assertEqual(verify(self,key,base,rules).kind,'unknown_evidence')
         rules['must']=['jets.3']
+        self.assertEqual(verify(self,key,base,rules).kind,'matched')
+        rules['must']=['X=4']
         self.assertEqual(verify(self,key,base,rules).kind,'rejected')
         self.assertEqual(verify(self,key,dict(valid=False),rules).kind,'empty')
         self.row['seed']='0x0000000000000002'

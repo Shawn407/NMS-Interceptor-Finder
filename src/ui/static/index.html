@@ -1,18 +1,20 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="token" content="__TOKEN__"><title>无人深空拦截机寻找器 v0.2.4</title>
+<meta name="token" content="__TOKEN__"><title>无人深空拦截机寻找器 v0.3.0</title>
 <link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/cards.css">
-<link rel="stylesheet" href="/supercharge.css">
+<link rel="stylesheet" href="/supercharge.css"><link rel="stylesheet" href="/living.css">
 <script defer src="/geometry.js"></script><script defer src="/scene.js"></script><script defer src="/cards.js"></script>
-<script defer src="/supercharge.js"></script><script defer src="/app.js"></script></head>
+<script defer src="/supercharge.js"></script><script defer src="/living.js"></script><script defer src="/app.js"></script></head>
 <body>
 <header>
 <svg width="34" height="32" viewBox="0 0 44 42" aria-hidden="true"><path fill="currentColor" d="M1 4 18 13 21 34 8 20ZM43 4 26 13 23 34 36 20Z"/><path fill="#e07b39" d="M22 0 26 7 22 11 18 7Z"/></svg>
 <strong>INTERCEPTOR FINDER</strong>
+<select id="shipType" disabled aria-label="切换船型" title="切换工坊、搜索、增压定位和收藏"><option value="sentinel">拦截机</option><option value="living">生物飞船</option></select>
 <nav><button class="active" id="work">设计工坊</button><button id="searchTab">星系搜索<span id="unread" aria-live="polite" hidden>0</span></button><button id="scTab">增压定位</button><button id="projectsTab">我的蓝图</button><button id="libraryTab">收藏夹</button></nav>
 <span class="spacer"></span>
 <button id="freeNotice" hidden aria-controls="aboutDialog" aria-haspopup="dialog" aria-label="免费工具 · 严禁倒卖与收费使用" title="关于与免费声明">免费<span>工具</span> · 严禁倒卖<span>与收费使用</span></button>
+<button id="qqGroup" hidden title="点击复制群号">来Q群<span>1136223291</span>一起玩！</button>
 <button id="openGithub" hidden aria-label="在系统浏览器中打开 GitHub 项目">
 <img src="/github.svg" width="16" alt="">GitHub</button>
 <button class="badge">●　离线模式</button></header>
@@ -28,7 +30,16 @@
 <small>将在系统默认浏览器中打开 GitHub</small>
 </div>
 <small id="aboutVersion"></small>
-<small>原创部分采用 CC BY-NC-SA 4.0。第三方组件保留各自许可。</small>
+<small>主程序免费公开源码（Source-Available）。原创部分采用 PolyForm Noncommercial 1.0.0 非商业许可，严禁任何商业用途与收费倒卖。</small>
+<small>独立引擎 NMS-Engine-CLI 按 GNU GPLv2 开源，通过公开的 JSON/NDJSON 协议与主程序通信。第三方组件保留各自许可。</small>
+<details id="developerTerms">
+<summary>独立引擎许可与开发者寄语 <span lang="en"> / Developer notice</span></summary>
+<p lang="zh-CN">请开发者注意，NMS-Engine-CLI使用GPLv2协议，如果您也打算在自己项目加入坠毁点相关飞船的经纬度定位等本人原创实现，请阅读此协议相关条款：即使你的前端通过公开的 JSON/NDJSON 协议以独立进程方式调用本项目产物，只要你的安装包里附带了本引擎二进制文件等，就必须保留完整的 LICENSE、THIRD_PARTY_NOTICES.md 与原始出处说明，并在同一分发渠道同步提供对应版本的完整源码（含上游 Unicorn 归档与补丁）。开源是为了给用户提供透明的、可信的服务，有利于社区发展与进步，请您自觉遵守，让大家用得放心、玩的开心。如果为爱发电，那就做到最深处，让我们一起发现无人深空的美好。</p>
+<p lang="en"><strong>Notice to Developers:</strong> <code>NMS-Engine-CLI</code> is licensed under <strong>GNU GPLv2</strong>. If you plan to integrate my original implementations—such as offline crash-site ship coordinate (latitude/longitude) locating—into your own project, please read the license terms carefully: even if your frontend invokes this engine as a separate process via the public JSON/NDJSON protocol, as long as your distribution package bundles the engine binaries, you must retain the complete <code>LICENSE</code>, <code>THIRD_PARTY_NOTICES.md</code>, and original attribution, and provide the complete corresponding source code (including the upstream Unicorn archive and patches) through the same distribution channel. Open source exists to provide players with transparent, trustworthy tools and to move the community forward. Please respect these terms so everyone can use the tools with peace of mind and enjoy the game. If you are building out of love for the game, go all the way—let's discover the beauty of <em>No Man's Sky</em> together.</p>
+<small>以上为开发者寄语。主程序的非商业限制不适用于该引擎。</small>
+<small lang="en">The desktop app is free and source-available under PolyForm Noncommercial 1.0.0. Commercial use and resale of the app are prohibited.</small>
+<small lang="en">The desktop app’s noncommercial terms do not apply to the engine.</small>
+</details>
 </form>
 </dialog>
 <section id="setupPanel" aria-label="首次配置寻船引擎" hidden>
@@ -42,7 +53,7 @@
 <div id="setupMeter" hidden><progress id="setupProgress" max="100" value="0" aria-label="配置进度"></progress><span id="setupPercent"></span></div>
 <div class="setupActions">
 <button id="setupChoose" title="请选择包含 Binaries 和 GAMEDATA 的游戏安装目录">手动选择游戏文件夹</button>
-<button id="setupImport" title="选择离线 ZIP 包，或选择一个或多个 .whl 文件">导入离线组件包</button>
+<button id="setupImport" title="选择独立引擎 NMS-Engine-CLI-win64.zip">导入离线组件包</button>
 <button class="primary" id="setupInstall">一键配置寻船引擎</button>
 </div>
 </section>
@@ -53,16 +64,16 @@
 </div>
 <p id="setupProblem" hidden></p>
 <div id="setupInstructions">
-<p>有离线组件包？直接导入 ZIP，无需解压。也可以把它放在程序 EXE 旁边或其下的 offline_engine 文件夹，重新打开程序就会自动安装。</p>
-<p>只有 .whl 文件？放在一起导入，可一次多选。缺少的组件可继续导入或联网补齐。</p>
+<p id="offlineGroup">若直连 GitHub 较慢，可加入交流群 <strong>1136223291</strong>，在群文件获取约 0.89 MiB 的离线引擎包。将 <code>NMS-Engine-CLI-win64.zip</code> 原样放到主程序 EXE 同目录，重启即可自动安装。</p>
+<p>也可以直接导入 ZIP，或把它放进 EXE 旁的 <code>offline_engine</code> 文件夹。不要解压或重新压缩引擎包。设计工坊、蓝图和收藏夹无需安装引擎。</p>
 <div id="setupDownloads">
-<label for="setupComponent">用浏览器下载单个组件</label>
+<label for="setupComponent">用浏览器下载独立引擎</label>
 <div class="setupLinks">
 <select id="setupComponent"></select>
-<button id="setupCopyLink">复制镜像链接</button>
+<button id="setupCopyLink">复制下载链接</button>
 <button id="setupCopyFile">复制文件名</button>
 </div>
-<small>在浏览器中打开镜像链接，按 Ctrl + F 搜索上方文件名，点击下载。</small>
+<small>复制链接后，在浏览器粘贴下载，保存完整 ZIP 文件。</small>
 </div>
 </div>
 <p id="setupMissing" hidden></p>
@@ -106,7 +117,7 @@
 <aside id="right">
 <div class="scroll">
 <div class="railTitle"><h3 id="stepTitle"></h3><small id="stepCount"></small></div>
-<p id="paintTip" class="stepTip" hidden>先选机身覆盖层，再挑颜色。多选时对上一种就行。</p>
+<p id="paintTip" class="stepTip" hidden>先选覆盖层，再挑主副漆。黑色骨架和固定点缀不代表黑漆。</p>
 <div id="tree"></div><section id="options"></section>
 <section id="filterPanel" hidden>
 <p class="stepTip">「必须」决定能不能入选，「最好有」帮你排先后。</p>
@@ -120,7 +131,7 @@
 <small id="riskNotes"></small>
 </section>
 <label class="nameRow">蓝图名称<input id="finalName" maxlength="80" spellcheck="false"></label>
-<label class="jetRow"><input id="jetLock" type="checkbox"><span id="jetCaption">锁定飞行喷口数</span></label>
+<p class="stepTip" id="legacyJets" hidden>旧版喷口条件已忽略，不再参与筛选和评分。可在左侧切到飞行姿态查看喷口。</p>
 <h4>寻船条件</h4>
 <div class="row"><button id="editRules">编辑条件</button><button id="exact">精确锁定</button></div>
 <div id="rules"></div>
@@ -180,7 +191,11 @@
 <div class="cap"><h3>抽卡任务</h3><span id="runCount">0 / 8</span></div>
 <button id="addTasks" class="primary">＋ 发起新抽卡</button>
 <button id="myTarget">使用工坊草稿</button>
+<div id="luckyFilter"></div>
 <button id="lucky" disabled>随便来一台</button><small id="luckyState" role="status"></small>
+<label class="engineLoad">计算负载<select id="engineLoad" title="自动连抽会保留进度并切换档位，无需重开任务">
+<option value="low">省资源</option><option value="balanced" selected>均衡推荐</option><option value="max">全速</option>
+</select></label>
 <div id="taskRail" aria-label="抽卡任务栏"></div>
 <small class="asideNote">批量抽卡仅限欧几里得，最多同时运行 8 项。点击任务切换查看。</small>
 </aside>
@@ -200,7 +215,9 @@
 <div><small>本轮已查</small><strong id="checked">0</strong></div>
 <div><small>有效星系</small><strong id="valid">0</strong></div>
 <div><small>命中</small><strong id="matched">0</strong></div>
-<div><small>地址 / 秒</small><strong id="speed">0.0</strong></div>
+<div title="最近 5 秒已查地址数的平均速度，刚开始时按实际时长计算"><small>近 5 秒 · 地址/秒</small><strong id="speed5">—</strong></div>
+<div title="本轮已查地址数除以实际搜索时长，暂停时间不计入"><small>本轮均速 · 地址/秒</small><strong id="speed">0.0</strong></div>
+<div title="独立引擎当前生效的工作线程数"><small>生效线程</small><strong id="workerThreads">—</strong></div>
 </div>
 <div id="meter"><div id="progress"></div></div>
 <div id="job"><span id="jobSummary"></span><span id="jobQuota"></span></div>
@@ -238,7 +255,7 @@
 <p id="zeroNames"></p>
 <p>尚未设定寻船条件（直接抽卡将匹配任意拦截机）</p>
 <button class="primary" id="lockDraw" value="lock">按当前造型自动锁定条件并开抽（推荐）</button>
-<small>锁定核心骨架、已选部件和明确选“无”的部位。本机模型可用时也锁定喷口数。未选部位和涂装不限。</small>
+<small>锁定核心骨架、已选部件和明确选“无”的部位。未选部位和涂装不限。</small>
 <button id="anyDraw" value="any">不限条件，随便抽任意拦截机</button>
 <small>偏好只影响排序。原蓝图与其他任务保持不变。</small>
 </form></dialog>
@@ -340,5 +357,139 @@
 </div>
 <div id="scResults" role="tabpanel" aria-labelledby="scSquare"></div>
 </div>
+<div id="bioWorkshop" class="page bioPage" hidden>
+  <div class="bioBar">
+    <button id="bioNew">＋ 新建草稿</button>
+    <select id="bioPreset" aria-label="生物船预设"></select>
+    <button id="bioRandom">随机搭配</button><button id="bioUndo" disabled>撤销</button>
+    <span class="spacer"></span>
+    <input id="bioName" type="text" maxlength="48" placeholder="蓝图名称" aria-label="生物船蓝图名称">
+    <button id="bioSave">保存蓝图</button><button id="bioCopy" hidden>另存为</button>
+    <button id="bioToSearch" class="primary">去联合寻船 →</button>
+  </div>
+  <div class="bioStage" id="bioStudio">
+    <canvas id="bioModel" aria-label="生物飞船装配预览"></canvas>
+    <div class="stageLabel"><span>生物飞船　/　原生外观预览</span><button id="bioPose">切到停泊</button></div>
+    <div class="bioTools">
+      <select id="bioCamera" aria-label="预览视角"></select><button id="bioReset">复位视角</button>
+      <span>拖动旋转 · 滚轮缩放 · 点船身定位部件</span>
+    </div>
+    <p class="bioNote" role="status"></p>
+  </div>
+  <aside class="bioAside">
+    <div id="bioSteps" class="bioTabs" role="group" aria-label="生物船装配">
+      <button data-step="parts">01　部件</button><button data-step="paint">02　配色</button><button data-step="rules">03　条件</button>
+    </div>
+    <div class="bioScroll">
+      <div id="bioTree"></div>
+      <h3 id="bioSlot"></h3>
+      <div id="bioOptions"></div>
+      <div id="bioRules"></div>
+      <div id="bioSummary"></div>
+    </div>
+    <div class="bioBottom">
+      <span id="bioRuleCount"></span>
+      <div class="row"><button id="bioPrev">← 上一步</button><button class="primary" id="bioNext">下一步 →</button></div>
+    </div>
+  </aside>
+</div>
+<div id="bioSearch" class="page bioPage" hidden>
+  <div class="bioTitle"><h2>生物飞船联合寻船</h2><span>跨星系寻找同时符合外形、配色与增压布局的飞船</span>
+    <label>计算负载<select id="bioLoad"></select></label>
+  </div>
+  <div class="bioConsole">
+    <section class="bioConfig">
+      <div class="bioLine"><h3>寻船目标</h3><button id="bioEdit">返回工坊调整</button></div>
+      <label>外观蓝图<select id="bioTarget"></select></label>
+      <div id="bioConditions"></div>
+      <div id="bioMode" role="group" aria-label="联合寻船方式" class="row">
+        <button data-mode="fixed" aria-pressed="true">指定星系数</button>
+        <button data-mode="continuous" aria-pressed="false">自动连抽 <b>∞</b></button>
+      </div>
+      <div class="row">
+        <label>星系维度<select id="bioDimension"></select></label>
+        <label id="bioLimitField" title="没有普通星球的地址自动跳过，不占名额">目标可用星系数<input id="bioLimit" type="number" min="1" max="10000" value="30"></label>
+        <label id="bioStopField" hidden>停机条件<select id="bioStopRule">
+          <option value="none">不自动停</option>
+          <option value="any">任意命中即停</option>
+          <option value="gold">金卡及以上即停</option>
+          <option value="rainbow">偏好全中即停</option>
+        </select></label>
+      </div>
+      <label>增压布局<select id="bioShape"></select></label>
+      <button id="bioStart" class="primary" disabled>发起联合寻船</button>
+      <small id="bioHint" role="status"></small>
+    </section>
+    <section class="bioScan">
+      <div class="bioStage"><canvas id="bioTargetModel" aria-label="联合寻船的目标外观"></canvas>
+        <div class="stageLabel"><span id="bioTargetName"></span><button id="bioTargetPose">切到停泊</button></div>
+        <p class="bioNote" role="status"></p>
+      </div>
+      <div class="bioLuckyArea">
+        <div><h3>生物船盲盒</h3><small>沿用所选维度，随机抽取，不限外观</small></div>
+        <div id="bioLuckyFilter"></div>
+        <button id="bioLucky" disabled>随便来一台生物船</button>
+      </div>
+    </section>
+  </div>
+  <div class="bioRun">
+    <label>当前任务<select id="bioJobs"></select></label>
+    <div id="bioProgress" role="status">
+      <span id="bioCounts"></span>
+      <div id="bioRates">
+        <span title="最近 5 秒每秒已结算的失事点数">近 5 秒 <strong id="bioSpeed5">—</strong> 点/秒</span>
+        <span title="按已结算失事点计算，暂停时间不计入">本轮均速 <strong id="bioSpeed">—</strong> 点/秒</span>
+        <span>生效线程 <strong id="bioThreads">—</strong></span>
+      </div>
+      <progress max="1" value="0" aria-label="联合寻船进度"></progress>
+    </div>
+    <button id="bioPause" class="pause" hidden>暂停</button><button id="bioResume" class="resume" hidden>恢复</button>
+    <button id="bioCancel" class="stop" disabled title="停止会结束本轮，稍后想继续请点暂停">停止</button>
+  </div>
+  <div class="egg"></div>
+  <div class="bioTitle"><h3>命中结果</h3><span>每项任务优先保留 100 艘高分船</span><div id="bioHitNav" class="bioPager"></div></div>
+  <div id="bioHits" class="bioCards"></div>
+</div>
+<div id="bioLocator" class="page bioPage" hidden>
+  <div class="bioTitle"><h2>生物飞船单星全扫</h2><span>查看普通失事点对应的天然 S 级飞船</span>
+    <label>星系维度<select id="bioGalaxy"></select></label>
+  </div>
+  <div class="bioCoordinates">
+    <section>
+      <div class="scEntry">
+        <label for="bioCode">星球门码</label>
+        <input id="bioCode" spellcheck="false" autocomplete="off" placeholder="输入 12 位门码">
+        <button id="bioPaste">粘贴</button><button id="bioBack">退格</button><button id="bioClear">清空</button>
+      </div>
+      <div id="bioSlots" aria-label="已输入符文"></div>
+      <div id="bioKeys" aria-label="点击输入符文"></div>
+      <small id="bioFallback" hidden>符文为离线示意</small>
+    </section>
+    <div class="bioAddress">
+      <label>目标天体<select id="bioPlanet" aria-label="星球序号"></select></label>
+      <small>切换序号会改写第一位符文</small>
+      <button id="bioLocate" class="primary" disabled>开始定位</button>
+      <button id="bioStop" class="stop" hidden>停止扫描</button>
+      <strong id="bioCount" role="status">等待定位</strong>
+      <span id="bioAddress"></span>
+    </div>
+  </div>
+  <div class="egg"></div>
+  <div class="bioTitle"><div id="bioTabs" class="bioTabs" aria-label="天然 S 级布局"></div><div id="bioResultNav" class="bioPager"></div></div>
+  <div id="bioResults" class="bioCards"></div>
+</div>
+<div id="bioProjectPage" class="page bioPage" hidden>
+  <div class="bioTitle"><h2>生物飞船蓝图</h2><span>编辑蓝图不会改变已创建的任务</span></div>
+  <div id="bioBlueprints"></div>
+  <div class="bioTitle"><h2>联合寻船任务</h2><span>支持断点续查，恢复另一项之前请先暂停正在运行的任务</span></div>
+  <div id="bioProjects"></div>
+</div>
+<div id="bioLibrary" class="page bioPage" hidden>
+  <div class="bioTitle"><h2>生物飞船收藏夹</h2><span>已收藏的飞船独立保留</span></div>
+  <div class="egg"></div>
+  <div id="bioFavorites" class="bioCards"></div>
+</div>
+<dialog id="bioArchive" aria-label="生物飞船档案"></dialog>
+<dialog id="bioCompareDialog" aria-label="生物船同视角对照"></dialog>
 <div id="toast" role="status" hidden></div>
 </body></html>

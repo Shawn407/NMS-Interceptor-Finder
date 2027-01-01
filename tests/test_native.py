@@ -253,15 +253,25 @@ def _probe():
     print('identical native mesh packets',len(baseline))
 
 
+def _worker_probe(model,fn,*args,timeout=90):
+    """Run a read-only asset check in the same interpreter as the local renderer."""
+    import inspect, subprocess
+    root=model.root
+    cmd=("import sys; sys.path[:0]=sys.argv[-2:]; del sys.argv[-2:]\n"
+         +inspect.getsource(fn)+'\n'+fn.__name__+'()')
+    return subprocess.check_output([model.executable,'-s','-B','-X','utf8','-c',cmd,
+                                    *args,root,root.parent/'adapters'],cwd=root,timeout=timeout)
+
+
 def preview_live():
     """Opt-in check against the original pinned renderer, in memory only."""
-    import inspect, subprocess
     from pathlib import Path
-    from src.adapters.private import PACKAGE_ID,helper_digest
     from src.adapters import preview
-    from tests.live import checked_engine
-    root=checked_engine()
-    assert helper_digest(root)==PACKAGE_ID
-    cmd=inspect.getsource(_probe)+'\n_probe()'
-    subprocess.run([root/'env/Scripts/python.exe','-E','-s','-B','-X','utf8','-c',cmd,
-                    str(Path(preview.__file__).resolve())],check=True,cwd=root,timeout=160)
+    from tests.live import require_live
+    source=require_live()
+    try:
+        output=_worker_probe(source.model,_probe,Path(preview.__file__).resolve(),timeout=160)
+        print(output.decode('utf8'),end='')
+    finally:
+        source.provider.close()
+        source.model.close()

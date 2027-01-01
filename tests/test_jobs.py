@@ -57,6 +57,61 @@ class Provider:
                     colours={'M':'1'}, flightEmitters=['A'], planets=[dict(index=2, dissonant=True)])
 
 
+class StreamedChecks(unittest.TestCase):
+    def setUp(self):
+        self.db = Memory()
+        self.reader = Provider()
+        self.reader.parallelism = 1
+        self.reader.bind = lambda fn: fn
+        self.reader.scan = self.scan
+        self.sent = []
+        self.cut = None
+        self.jobs = Jobs(self.db, Source(self.reader, 'test', 'test', True))
+        self.jobs.WINDOW = 32
+        self.addCleanup(self.jobs.close)
+        self.doc = blank()
+        self.doc['search']['batchSize'] = 113
+
+    def scan(self, keys, receive):
+        for i, key in enumerate(keys):
+            if key == self.cut:
+                raise OSError('interrupted at item')
+            self.sent.append(key)
+            receive(i, dict(address=key, valid=False, build='test', hasInterceptor=False))
+
+    def run_batch(self, resume=False):
+        if resume:
+            self.jobs.resume('a')
+        else:
+            self.jobs.start('a', self.doc)
+        end = monotonic()+5
+        while monotonic() < end:
+            job = self.jobs.status('a')
+            if job['status'] != 'running':
+                return job
+            sleep(.005)
+        self.fail('batch not settled')
+
+    def test_bounded_prefetch_and_ordered_checkpoints(self):
+        expected = list(islice(Sampler(109).keys(self.doc['search']['scope']),113))
+        job = self.run_batch()
+        self.assertEqual((job['status'],job['done'],job['remaining']),('done',113,0))
+        self.assertCountEqual(self.sent,expected)
+        self.assertEqual(self.db.rows['a']['progress']['count'],113)
+        self.assertFalse(self.jobs.shared)
+
+    def test_stream_failure_keeps_unsettled_head_for_resume(self):
+        expected = list(islice(Sampler(109).keys(self.doc['search']['scope']),113))
+        self.cut = expected[20]
+        job = self.run_batch()
+        self.assertEqual((job['status'],job['done'],job['remaining']),('blocked',20,93))
+        self.assertEqual(self.db.rows['a']['progress']['count'],20)
+        self.cut = None
+        job = self.run_batch(resume=True)
+        self.assertEqual((job['status'],job['done'],job['remaining']),('done',113,0))
+        self.assertEqual(self.db.rows['a']['progress']['count'],113)
+
+
 class Scheduling(unittest.TestCase):
     def setUp(self):
         self.store = Memory()
@@ -532,7 +587,7 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(len(self.store.get('a')['hits']), 100)
         self.doc['search'].update(mode='continuous', scope=dict(kind='manualCenter',
                                                              radius=0, center=[0, 0, 0]))
-        self.doc['filter']['must'] = ['jets.3']
+        self.doc['filter']['must'] = ['part:p=B']
         self.jobs.start('a', self.doc)
         job = self.wait('a')
         self.assertEqual((job['status'], job['hits'], job['done']), ('exhausted', 0, 767))

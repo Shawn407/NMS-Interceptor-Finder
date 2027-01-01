@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "name": "长翼满喷 · 重装",
+  "name": "重装长翼",
   "galaxy": 0,
   "shipType": "sentinel",
   "design": {
@@ -33,8 +33,7 @@
   "filter": {
     "must": [
       "wing.longFlipWithFin",
-      "skirt.heavy",
-      "jets.11"
+      "skirt.heavy"
     ],
     "absentGroups": [],
     "exclude": [],

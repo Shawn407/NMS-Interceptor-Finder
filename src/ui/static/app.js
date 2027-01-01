@@ -205,7 +205,11 @@ function ruleKey(r,o){
   return o.lockKey||(r.kind==='part'?'part:':'')+r.path+'='+o.optionId
 }
 const paintModes=['选某个','选某类','多选几个']
-const prefers=filter=>!!(filter.prefer.length||filter.paint?.some(g=>g.mode==='prefer'))
+// Preserve old documents until the player explicitly edits the rules.
+const retiredRule=item=>/^jets\.[0-9]+$/.test(item.id||item)
+const visibleRules=items=>items.filter(item=>!retiredRule(item))
+const legacyJets=f=>Object.keys(labels).some(k=>f[k].some(retiredRule))
+const prefers=f=>!!(visibleRules(f.prefer).length||f.paint?.some(g=>g.mode==='prefer'))
 function fillStop(field,s,filter){
   const hasPreference=prefers(filter)
   const rainbow=field.querySelector('[value=rainbow]')
@@ -228,10 +232,14 @@ function paintAvailability(path){
   const picked=draft?.values||[state.selected[overlay]].filter(Boolean)
   const mode=draft?.mode||rule?.mode||'any'
   const layers=allowed.length===4&&mode==='any'&&picked.length?picked:allowed
-  if(layers.includes('4'))return {}
-  if(layers.length===1&&layers[0]==='1')return {muted:true,tip:'固定哨兵橙不显示主副漆'}
-  if(path===secondary)return {muted:true,tip:'当前样式不显示副漆'}
-  if(layers.includes('3')&&!layers.includes('2'))return {tip:'仅影响局部细节'}
+  const options=init.rows.find(r=>r.path===overlay).options
+  const states=layers.map(id=>options.find(o=>o.optionId===id)?.paintVisibility?.[path])
+  if(states.includes('显示')||states.includes(undefined))return {}
+  if(states.every(s=>s==='隐藏')){
+    const noPaint=layers.every(id=>options.find(o=>o.optionId===id)?.paintVisibility?.[main]==='隐藏')
+    return {muted:true,tip:noPaint?'固定哨兵橙不显示主副漆':'当前样式不显示副漆'}
+  }
+  if(states.includes('局部'))return {tip:'仅影响局部细节'}
   return {}
 }
 function switchStep(n){
@@ -317,13 +325,6 @@ $('nextStep').onclick=async()=>{
 }
 $('finalSave').onclick=()=>saveBlueprint(false)
 $('conditionCount').onclick=()=>step===7?$('editRules').click():switchStep(7)
-$('jetLock').onchange=()=>{
-  const doc=clone(state.doc)
-  const must=doc.filter.must.filter(x=>!x.startsWith('jets.'))
-  if($('jetLock').checked&&nativeReady()&&jets.length)must.push('jets.'+jets.length)
-  doc.filter.must=must
-  return apply('check',{doc})
-}
 for(const key of ['defaultMode','defaultSize','defaultFirst'])$(key).onchange=async()=>{
   const doc=clone(state.doc),stopRule=$('defaultFirst').value
   Object.assign(doc.search,{mode:$('defaultMode').value,batchSize:$('defaultSize').valueAsNumber,stopRule,stopOnMatch:stopRule==='any'})
@@ -498,7 +499,7 @@ function renderRules(){
   const rules=$('rules')
   rules.replaceChildren()
   for(const [k,title] of Object.entries({must:'必须',absentGroups:'为空',exclude:'排除',prefer:'偏好'})){
-    for(const item of state.doc.filter[k]){
+    for(const item of visibleRules(state.doc.filter[k])){
       const name=item.id||item
       const line=el('div',null,'rule')
       line.append(el('b',title),el('span',featureName(name)+(item.weight?' ×'+item.weight:'')))
@@ -557,14 +558,11 @@ function paintLines(f,pane,editing=false){
     pane.append(line)
   })
 }
-const hardCount=f=>f.must.length+f.absentGroups.length+f.exclude.length+(f.paint||[]).filter(p=>p.mode!=='prefer').length
+const hardCount=f=>['must','absentGroups','exclude'].reduce((sum,k)=>sum+visibleRules(f[k]).length,0)+
+  (f.paint||[]).filter(p=>p.mode!=='prefer').length
 async function lockedDesign(doc){
   const checked=await api('shape',{doc})
   if(checked.errors.length)throw Error(checked.errors.join(' / '))
-  if(nativeReady()){
-    const count=flightIds(await packet(checked)).length
-    if(count)checked.doc.filter.must.push('jets.'+count)
-  }
   return checked.doc
 }
 $('lockShape').onclick=async()=>{
@@ -577,18 +575,12 @@ $('lockShape').onclick=async()=>{
 }
 function updateConditionCount(){
   const f=state.doc.filter
-  const n=Object.keys(labels).reduce((n,key)=>n+f[key].length,f.paint?.length||0)
+  const n=hardCount(f)+visibleRules(f.prefer).length+(f.paint||[]).filter(p=>p.mode==='prefer').length
   $('shapeAdvice').hidden=hardCount(f)>0
-  const jet=f.must.find(x=>x.startsWith('jets.'))
-  $('jetLock').checked=!!jet
-  $('jetLock').disabled=!jet&&(!nativeReady()||!jets.length)
-  $('jetCaption').textContent='锁定飞行喷口数 · '+(nativeReady()&&jets.length?jets.length+' 喷':'需原生模型')
-  const conflict=jet&&jets.length&&jet!=='jets.'+jets.length
+  $('legacyJets').hidden=!legacyJets(f)
   const box=$('conditionCount')
-  box.classList.toggle('conflict',!!conflict)
-  box.title=conflict?'当前 '+jets.length+' 喷，要求 '+jet.slice(5)+' 喷':'查看寻船条件'
-  box.textContent=conflict?'喷口 '+jets.length+' / '+jet.slice(5)+' 不符 ›':
-    (step===7?'调整条件':'寻船条件')+'　'+n+' 项　›'
+  box.title='查看寻船条件'
+  box.textContent=(step===7?'调整条件':'寻船条件')+'　'+n+' 项　›'
 }
 function focusPart(path){
   const visible=rows(state).filter(r=>$('allSlots').checked||!r.fixed)
@@ -631,14 +623,26 @@ $('undo').onclick=()=>move(past,future)
 $('redo').onclick=()=>move(future,past)
 $('fill').onclick=()=>apply('fill')
 $('random').onclick=()=>apply('random',{fixed:[...fixed]})
+let updateSetupVisibility=()=>{}
 function firstUse(initial){
   if(!initial)return
   const github=$('openGithub'),about=$('aboutGithub')
-  github.hidden=$('freeNotice').hidden=false
+  github.hidden=$('freeNotice').hidden=$('qqGroup').hidden=false
+  $('qqGroup').onclick=async()=>{
+    const number=$('qqGroup').querySelector('span').textContent
+    try{
+      await navigator.clipboard.writeText(number)
+      tell('已复制群号 '+number)
+    }catch{tell('复制失败，请手动输入群号 '+number)}
+  }
   github.title=initial.repository+' · v'+initial.version+' · 使用系统浏览器打开'
   $('aboutVersion').textContent='Interceptor Finder   /   v'+initial.version
   about.textContent=initial.repository
-  $('freeNotice').onclick=()=>$('aboutDialog').showModal()
+  $('freeNotice').onclick=()=>{
+    $('developerTerms').open=false
+    $('aboutDialog').showModal()
+    $('aboutDialog').scrollTop=0
+  }
   github.onclick=about.onclick=async()=>{
     github.disabled=about.disabled=true
     try{
@@ -651,8 +655,11 @@ function firstUse(initial){
   const panel=$('setupPanel'),choose=$('setupChoose'),install=$('setupInstall')
   const dialog=$('setupDialog'),help=$('setupHelp'),offline=$('setupImport')
   const component=$('setupComponent'),feedback=$('setupFeedback'),manual=$('setupManualCopy')
-  panel.hidden=false
   let checking=false,last=initial,timerId
+  updateSetupVisibility=()=>{
+    const computing=['searchPage','scPage','bioSearch','bioLocator'].some(id=>!$(id).hidden)
+    panel.hidden=!!last.game&&!last.busy&&!computing
+  }
   async function copy(text,message){
     try{
       await navigator.clipboard.writeText(text)
@@ -674,7 +681,7 @@ function firstUse(initial){
     $('setupProblem').hidden=!last.failed
     $('setupInstructions').hidden=$('setupDialogImport').hidden=!canImport
     $('setupDownloads').hidden=!components.length
-    component.replaceChildren(...components.map(c=>new Option(c.filename,c.filename)))
+    component.replaceChildren(...components.map(c=>new Option(c.name+' · '+c.filename,c.filename)))
     if(missing.length)component.value=missing[0]
     const names=missing.map(file=>components.find(c=>c.filename===file)?.name||file)
     put($('setupMissing'),'还缺 '+names.length+' 个组件 · '+names.join('、'))
@@ -697,8 +704,8 @@ function firstUse(initial){
   help.onclick=guide
   $('setupClose').onclick=()=>dialog.close()
   $('setupCopyLink').onclick=()=>{
-    const selected=last.components.find(c=>c.filename===component.value)
-    if(selected)copy(selected.url,'已复制镜像链接，请粘贴到浏览器中打开。')
+    const selected=last.components[component.selectedIndex]
+    if(selected)copy(selected.url,'已复制下载链接，请粘贴到浏览器中打开。')
   }
   $('setupCopyFile').onclick=()=>copy(component.value,'已复制文件名，可粘贴到浏览器的查找框。')
   $('setupCopyError').onclick=()=>copy($('setupReport').textContent,'已复制报错信息。')
@@ -708,18 +715,21 @@ function firstUse(initial){
   }
   function show(next){
     last=next
-    const activated=next.ready&&next.revision>initial.revision
+    updateSetupVisibility()
+    const activated=next.revision>initial.revision
     const busy=next.busy||activated
     pending(busy)
     panel.classList.toggle('failed',next.failed)
     const title=activated?'配置完成':busy?'正在配置寻船引擎':
-      next.failed?'配置未完成':!next.engine?'启用真实寻船与模型预览':
+      next.failed?'配置未完成':!next.engine?'配置独立寻船引擎':
       !next.game?'请选择游戏文件夹':'检查游戏版本'
-    const hint=!next.engine?'首次联网下载约 38 MB，也可以直接导入离线组件包。':
+    const hint=!next.engine?'仅搜索和定位需要引擎，可联网配置或导入独立引擎 ZIP。':
       !next.game?'请选择包含 Binaries 和 GAMEDATA 的游戏安装目录。':
       '当前游戏版本可能不兼容，请到 GitHub 查看更新。'
-    put($('setupTitle'),title)
-    const message=activated?'正在打开真实寻船功能…':next.message||hint
+    const downloading=next.busy&&next.message?.startsWith('正在从 GitHub')
+    put($('setupTitle'),downloading?next.message:title)
+    const message=downloading?'下载慢？可从 Q 群 1136223291 取引擎 ZIP，放在 EXE 旁重启。':
+      activated?'正在打开真实寻船功能…':next.message||hint
     put($('setupMessage'),message)
     $('setupMessage').title=message
     offline.hidden=busy||next.engine||checking
@@ -738,7 +748,7 @@ function firstUse(initial){
       setTimeout(()=>location.reload(),450)
     }else if(next.busy){
       timerId=setTimeout(()=>request('setupStatus'),300)
-    }else if(next.failed){
+    }else if(next.failed&&!panel.hidden){
       guide()
     }
   }
@@ -748,7 +758,7 @@ function firstUse(initial){
     pending(true)
     if(action==='setupChoose')put($('setupMessage'),'请在弹出的窗口中选择游戏安装目录。')
     if(action==='setupInstall')put($('setupMessage'),'正在准备环境…')
-    if(action==='setupImport')put($('setupMessage'),'请选择离线组件 ZIP 或 .whl 文件。')
+    if(action==='setupImport')put($('setupMessage'),'请选择 NMS-Engine-CLI-win64.zip，无需解压。')
     try{
       const response=await api(action)
       checking=false
@@ -769,8 +779,29 @@ async function start(){
   init=await api('init')
   firstUse(init.setup)
   init.source=await api('capabilities')
+  const load=$('engineLoad')
+  load.value=init.source.load||'balanced'
+  load.disabled=init.source.status!=='ready'
+  load.onchange=async()=>{
+    load.disabled=true
+    pendingLoad=activeCount()?load.value:''
+    if(currentJob.status==='running')paintJob()
+    try{
+      const res=await api('setLoad',{load:load.value})
+      init.source.load=res.load
+      if(activeCount()&&!$('searchPage').hidden)pollJob()
+      else tell('计算负载已设置，将用于下次搜索或定位。')
+    }catch(e){
+      pendingLoad=''
+      load.value=init.source.load||'balanced'
+      if(currentJob.status==='running')paintJob()
+      tell(e.message)
+    }
+    finally{load.disabled=false}
+  }
   setupCards()
   supercharge.setup()
+  living.setup()
   if(init.source.status==='ready'){
     const baseline=await api('reveals',{since:0,wait:false})
     observeHits(baseline.seq)
@@ -817,7 +848,7 @@ function featureName(k){
     const row=init.rows.find(r=>r.path===path),o=row?.options.find(o=>o.optionId===value)
     if(o)return row.name+' · '+o.name
   }
-  return init.features[k]||(k.startsWith('jets.')?k.slice(5)+' 个喷口':k)
+  return init.features[k]||k
 }
 let draft
 const labels={must:'必须',absentGroups:'为空',exclude:'排除',prefer:'偏好'}
@@ -834,10 +865,10 @@ function drawRules(){
 }
 $('editRules').onclick=()=>{
   draft=clone(state.doc.filter)
+  for(const key of Object.keys(labels))draft[key]=visibleRules(draft[key])
   const feature=$('feature')
   feature.replaceChildren()
-  const keys=Object.keys(init.features)
-  keys.splice(12,0,...Array.from({length:20},(_,i)=>'jets.'+(i+1)))
+  const keys=visibleRules(Object.keys(init.features))
   for(const k of keys)feature.add(new Option(featureName(k),k))
   const r=rows(state).find(r=>r.path===active)
   const key=r&&current(state,r)?ruleKey(r,current(state,r)):null
@@ -988,10 +1019,11 @@ function switchPage(page,tab){
   ++rangeRevision
   for(const elem of document.querySelectorAll('main,.page'))elem.hidden=elem.id!==page
   for(const b of document.querySelectorAll('nav button'))b.classList.toggle('active',b.id===tab)
+  updateSetupVisibility()
 }
 $('work').onclick=()=>switchPage('editor','work')
 let searchId=null,searchState=null,searchTurn=0,refreshToken=0,poseTurn=0
-let lastSignature=null,rangeRevision=0,rangeCount=0,rangeProblem='',syncRange=true,starting=false
+let lastSignature=null,rangeRevision=0,rangeCount=0,rangeProblem='',syncRange=true,starting=false,pendingLoad=''
 let targetPose='flight',targetFrame=0,latestHit=null,previewHit=null
 function stageLabel(){
   const latest=$('showLatest')
@@ -1090,7 +1122,7 @@ function patchTask(info){
   put(title,name)
   if(title.title!==name)title.title=name
   put(node.querySelector('.taskLabel'),jobNames[job.status]||'未开始')
-  put(node.querySelector('.taskMeta'),Number(job.speed||0).toFixed(1)+' / 秒　·　命中 '+number(job.hits))
+  put(node.querySelector('.taskMeta'),'均速 '+Number(job.speed||0).toFixed(1)+' / 秒　·　命中 '+number(job.hits))
   const advice=node.querySelector('.taskAdvice'),hideAdvice=!(info.hardCount>5)
   if(advice.hidden!==hideAdvice)advice.hidden=hideAdvice
   controls(node.lastElementChild,id,job,true)
@@ -1111,7 +1143,7 @@ function conditions(subject){
   const list=$('details')
   list.replaceChildren()
   for(const [field,title] of Object.entries(labels)){
-    for(const item of subject.doc.filter[field]){
+    for(const item of visibleRules(subject.doc.filter[field])){
       const tag=el('span',title+' · '+featureName(item.id||item)+(item.weight?' ×'+item.weight:''),field)
       tag.title=tag.textContent
       list.append(tag)
@@ -1122,6 +1154,7 @@ function conditions(subject){
     tag.title=tag.textContent
     list.append(tag)
   }
+  if(legacyJets(subject.doc.filter))list.prepend(el('small','旧版喷口条件已忽略','warn'))
   if(!hardCount(subject.doc.filter))list.prepend(el('small','未设硬条件 · 可匹配任意拦截机','warn'))
 }
 function settings(){
@@ -1138,7 +1171,7 @@ function showRange(){
 }
 function readiness(){
   const f=searchState.doc.filter
-  const hard=[...f.must,...f.exclude,...f.absentGroups]
+  const hard=visibleRules([...f.must,...f.exclude,...f.absentGroups])
   const missing=init.source.unsupported.filter(x=>hard.includes(x)).map(x=>'无法核验 · '+featureName(x))
   const errors=searchState.errors.length&&searchState.guidance?.conflicts.length?searchState.guidance.conflicts:searchState.errors
   return [init.source.reason,...errors,...searchState.invalid,...missing,rangeProblem].filter(Boolean).join(' / ')
@@ -1147,17 +1180,37 @@ function actionState(){
   const running=currentJob.status==='running'
   const reason=readiness()
   const full=activeCount()>=8
+  shipCards.setSearching(starting||activeCount()>0||living.searching())
   const disabled=running||starting||!!reason||!rangeCount||full||init.source.status!=='ready'
   for(const b of modes)if(b.disabled!==disabled)b.disabled=disabled
   for(const name of ['scope','size','radius','first','x','y','z','parse']){
     const field=$(name)
     if(field.disabled!==running)field.disabled=running
   }
-  const msg=currentJob.error||reason||(running?'切换任务不会中断搜索':full?'有 8 个任务正在运行':rangeCount?'可开始查询':'范围已查尽')
-  put($('reason'),msg)
-  $('reason').title=msg
   $('reason').classList.toggle('warn',!!(reason||currentJob.error))
+  if(!running||reason||currentJob.error){
+    const msg=currentJob.error||reason||(full?'有 8 个任务正在运行':rangeCount?'可开始查询':'范围已查尽')
+    put($('reason'),msg)
+    $('reason').title=msg
+  }
   $('clearHits').disabled=running
+}
+function engineStatus(job){
+  const running=job.status==='running'
+  const active=running&&job.threads>0
+  const limited=active&&job.threads<job.targetThreads&&job.memoryThreadLimit<job.targetThreads
+  const selected=pendingLoad||init.source.load
+  if(!running||active&&job.load===pendingLoad)pendingLoad=''
+  const switching=selected&&((job.load&&job.load!==selected)||(!job.load&&pendingLoad))
+  put($('workerThreads'),active?job.threads:'—')
+  $('workerThreads').classList.toggle('limited',!!limited)
+  $('reason').classList.toggle('limited',!!limited&&!switching)
+  if(!running||job.error)return
+  const msg=switching?'正在切换负载，已查进度保留':
+    limited?'可用内存有限，已从 '+job.targetThreads+' 调至 '+job.threads+' 线程':
+    active?'切换任务不会中断搜索':'等待引擎回报线程数'
+  put($('reason'),msg)
+  if($('reason').title!==msg)$('reason').title=msg
 }
 function paintJob(){
   const job=currentJob
@@ -1169,7 +1222,10 @@ function paintJob(){
   put(indicator,jobNames[job.status]||'未开始')
   if(indicator.dataset.status!==(job.status||'idle'))indicator.dataset.status=job.status||'idle'
   $('meter').classList.toggle('scanning',job.status==='running')
+  engineStatus(job)
+  const recent=job.status==='running'&&Number.isFinite(job.speed5)?job.speed5.toFixed(1):'—'
   for(const [name,value] of [['checked',number(job.done)],['valid',number(job.valid)],
+    ['speed5',recent],
     ['matched',number(job.hits)],['speed',Number(job.speed||0).toFixed(1)]]){
     const field=$(name)
     if(field.textContent===value)continue
@@ -1181,7 +1237,7 @@ function paintJob(){
   const size=searchState.doc.search.batchSize
   const part=total?job.done/total:job.done?((job.done-1)%size+1)/size:0
   $('progress').style.transform='scaleX('+Math.min(1,part)+')'
-  put($('jobSummary'),job.status?'第 '+number(job.round||1)+' 批 · 核验中 '+number(job.inFlight)+' · 补验 '+number(job.checks):'等待启动')
+  put($('jobSummary'),job.status?'第 '+number(job.round||1)+' 批 · 处理中 '+number(job.inFlight):'等待启动')
   put($('jobQuota'),job.status?(job.remaining==null?'按批连续搜索':'剩余 '+number(job.remaining)):'')
   controls($('jobControls'),searchId,job)
 }
@@ -1209,21 +1265,26 @@ async function updateRange(){
 for(const k of ['scope','size','x','y','z','radius','first'])$(k).oninput=updateRange
 function schedulePoll(){
   clearTimeout(jobTimer)
-  if(!$('searchPage').hidden&&activeCount())jobTimer=setTimeout(pollJob,800)
+  shipCards.setSearching(starting||activeCount()>0||living.searching())
+  if(!activeCount())return
+  if(!$('searchPage').hidden)jobTimer=setTimeout(pollJob,pendingLoad&&currentJob.status==='running'?140:800)
+  else if(!$('collection').hidden)jobTimer=setTimeout(pollJob,2000)
 }
 async function pollJob(){
   clearTimeout(jobTimer)
   const token=++refreshToken
   const ids=[...projects.values()].filter(x=>x.job.status==='running').map(x=>x.id)
-  if(!ids.length||$('searchPage').hidden)return
+  if(!ids.length||($('searchPage').hidden&&$('collection').hidden))return
   try{
     const {items}=await api('watch',{ids})
-    if(token!==refreshToken||$('searchPage').hidden)return
+    if(token!==refreshToken)return
     const prior=activeCount()
     for(const item of items){
       const old=projects.get(item.id)
       if(!old)continue
       Object.assign(old,item)
+      // The collection only needs to know when it may resume thumbnails.
+      if($('searchPage').hidden)continue
       patchTask(old)
       if(item.id!==searchId||!searchState)continue
       const transition=currentJob.status!==item.job.status
@@ -1237,7 +1298,7 @@ async function pollJob(){
       if(item.signature!==lastSignature)await showResults(false)
       if(token!==refreshToken)return
     }
-    if(prior!==activeCount()){
+    if(!$('searchPage').hidden&&prior!==activeCount()){
       put($('runCount'),activeCount()+' / 8')
       actionState()
     }
@@ -1424,6 +1485,7 @@ $('launchTasks').onclick=async()=>{
   const chosen=picked()
   if(!chosen.length||chosen.length+activeCount()>8||starting)return
   starting=true
+  shipCards.setSearching(true)
   const turn=searchTurn
   $('launchTasks').disabled=true
   $('taskPicker').close()
@@ -1460,7 +1522,8 @@ $('locate').onclick=async()=>{
     const hit=await api('locate',{portal:code})
     if(turn!==searchTurn||$('portal').value!==code)return
     $('glyphs').replaceChildren(glyphs(hit.portal))
-    box.replaceChildren(el('p','已离线核验 · '+hit.portal+' · 第 '+hit.planetIndex+' 颗天体'+biomeLabel(hit)+' · '+hit.jetCount+' 喷 · '+hit.seed+routeInfo(hit)),
+    box.replaceChildren(el('p','已离线核验 · '+hit.portal+' · 第 '+hit.planetIndex+' 颗天体'+biomeLabel(hit)+' · '+hit.seed+routeInfo(hit)),
+      shipCards.paint(hit),
       button('对照设计',()=>compare(hit,searchState)),
       button('载入工坊',async()=>{
         await freshDraft(candidate(hit,'flight'))
@@ -1537,6 +1600,7 @@ async function projectsPage(){
         const {bytes}=await api('size',{id:item.id})
         if(!await askConfirmation('删除“'+item.name+'”？独占文件共 '+bytes.toLocaleString()+' 字节。将停止该任务并删除进度与命中，保留蓝图、其他任务、收藏和导出。此操作无法撤销。'))return
         await api('delete',{id:item.id})
+        projects.delete(item.id)
         if(item.id===searchId){searchId=null;searchState=null;currentJob={}}
         projectsPage()
         tell('任务已删除')
@@ -1740,7 +1804,7 @@ async function showResults(library){
     revealCards()
   }
 }
-$('libraryTab').onclick=()=>{switchPage('collection','libraryTab');showResults(true)}
+$('libraryTab').onclick=()=>{switchPage('collection','libraryTab');schedulePoll();showResults(true)}
 $('clearHits').onclick=async()=>{
   if(!await askConfirmation('清空本任务的保留结果？搜索进度和收藏都会保留。'))return
   const id=searchId

@@ -20,18 +20,19 @@ def portable_check(archive):
         base=Path(d)
         profile=base/'隔离 数据'
         profile.mkdir()
-        env=dict(os.environ,LOCALAPPDATA=str(profile),PATH=os.environ['SystemRoot']+'\\\\System32')
+        env=dict(os.environ,LOCALAPPDATA=str(profile),NMS_GAME_DIR=str(base/'absent-game'),
+                 NMS_ENGINE_DIR=str(base/'absent-engine'),PATH=os.environ['SystemRoot']+'\\\\System32')
         browser=pw.chromium.launch(channel='msedge')
         errors=[]
         for iteration in range(2):
             folder=base/f'中文 安装 {iteration}'
             with ZipFile(archive) as bundle:
-                assert not any('/tests/' in s or 'build' in s or s.endswith('.sqlite') for s in bundle.namelist())
+                assert not any('/tests/' in s or '/build/' in s or s.endswith('.sqlite') for s in bundle.namelist())
                 runtime=[p.split('/runtime/',1)[1] for p in bundle.namelist()
                          if '/runtime/' in p and not p.endswith('/') and '/runtime/src/' in p]
                 assert set(runtime)=={p for p in files() if p.startswith('src/')}
                 assert not any(p.lower().endswith(('.dds','.pak','.mbin','.png','.jpg','.webp','.gltf'))
-                               or '/NMS-Interceptor-Finder-Engine/' in p for p in bundle.namelist())
+                               or Path(p).name.lower() in ('nms-engine-cli.exe','unicorn.dll') or p.endswith('.whl') for p in bundle.namelist())
                 bundle.extractall(folder)
             exe=next(folder.glob('*/runtime/python.exe'))
             with subprocess.Popen([exe,'-B','-m','src.main','--desktop'],cwd=folder,env=env,
@@ -77,7 +78,7 @@ def portable_check(archive):
                         assert page.evaluate('state.doc.design.colours')==export['design']['colours']
                         page.click('#tools summary')
                         page.select_option('#preset','2')
-                        until(page,"dirty() && state.doc.filter.must.includes('jets.1')")
+                        until(page,"dirty() && state.doc.filter.must.includes('landing.basic')")
                         assert page.evaluate('state.doc.name')==export['name']
                         page.click('#searchTab')
                         page.select_option('#scope','manualCenter')
@@ -138,7 +139,8 @@ from src.main import serve
 from src.adapters.private import installed_source
 from pathlib import Path
 import os, sys
-source=installed_source(Path(os.environ['LOCALAPPDATA'])/'NMS-Interceptor-Finder-Engine')
+from src.adapters.bootstrap import engine_root
+source=installed_source(engine_root())
 try:
     assert source.info()['glyphsReady'] and source.info()['modelReady']
     with serve(lambda u:print(u,flush=True),data_root=sys.argv[1],source=source):
@@ -193,7 +195,8 @@ from src.adapters.private import installed_source
 from src.main import serve
 from src.search.sampler import Sampler
 from itertools import islice
-src=installed_source(Path(os.environ['LOCALAPPDATA'])/'NMS-Interceptor-Finder-Engine')
+from src.adapters.bootstrap import engine_root
+src=installed_source(engine_root())
 assert src.status=='ready'
 try:
     with serve(lambda _:None,sys.argv[1],src) as app:
@@ -287,11 +290,10 @@ class Desktop(unittest.TestCase):
         self.assertIn('src/storage/blueprints.py',paths)
         self.assertIn('src/adapters/glyphs.py',paths)
         self.assertIn('src/core/guidance.py',paths)
-        from scripts.setup_engine import MODULES
         self.assertEqual({p for p in paths if p.startswith('src/engine/')},
-                         {'src/engine/'+name for name in MODULES})
+                         {path.as_posix() for path in Path('src/engine').rglob('*.py')})
         for path in ('src/ui/setup.py','src/adapters/bootstrap.py','src/adapters/mirrors.py',
-                     'src/adapters/offline.py','scripts/setup_engine.py','requirements.txt'):
+                     'src/adapters/offline.py','src/adapters/cli.py','src/adapters/winhttp.py'):
             self.assertIn(path,paths)
         self.assertEqual(len(paths),len(set(paths)))
         self.assertFalse(any(any(x in p.lower() for x in ('unicorn','fixtures','upstream',
@@ -302,9 +304,23 @@ class Desktop(unittest.TestCase):
         self.assertTrue(all(Path(p).is_file() for p in paths))
         self.assertFalse(any(str(p).startswith(('build','tests','.venv')) for p in paths))
 
+    def test_standalone_workshop_dependencies(self):
+        from scripts.package import _runtime_member
+        self.assertTrue(_runtime_member('numpy.libs/blas.dll'))
+        self.assertTrue(_runtime_member('PIL/Image.py'))
+        self.assertTrue(_runtime_member('PIL/_imaging.cp314-win_amd64.pyd'))
+        for entry in ('../x.py','/x.py','numpy/tests/test.py','tests/t.py',
+                      'numpy/unsafe.pth','foo.exe','foo.whl','numpy/lib/blah.zip'):
+            self.assertFalse(_runtime_member(entry))
+        forbidden={'requirements.txt','scripts/setup_engine.py','src/engine/galaxy.py',
+                   'src/supercharge/locator.py','src/supercharge/grid.py','src/supercharge/inventory.py'}
+        self.assertTrue(forbidden.isdisjoint(files()))
+        self.assertFalse(any(name.startswith('src/engine/systems/') for name in files()))
+
     def test_stdio(self):
         with tempfile.TemporaryDirectory() as d:
-            env=dict(os.environ,LOCALAPPDATA=d)
+            env=dict(os.environ,LOCALAPPDATA=d,NMS_ENGINE_DIR=str(Path(d)/'empty'),
+                     NMS_GAME_DIR=str(Path(d)/'missing-game'))
             with subprocess.Popen([sys.executable,'-B','-m','src.main','--desktop'],
                                   env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE) as child:
                 try:

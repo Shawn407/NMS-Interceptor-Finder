@@ -5,22 +5,24 @@ import tempfile
 from unittest import TestCase
 from unittest.mock import patch
 
-from src.adapters.private import source_digest, helper_digest, installed_source, PACKAGE_ID
+from src.adapters.private import installed_source
 from src.adapters.installation import verify_build
 
 
 class EngineExport(TestCase):
-    def test_allowlist_hash_and_portable_line_endings(self):
-        from scripts.setup_engine import sources
-        manifest = sources()
-        self.assertEqual(source_digest(manifest), PACKAGE_ID)
-        self.assertTrue(all(p.suffix == '.py' for p in manifest.values()))
-        with tempfile.TemporaryDirectory() as name:
-            path = Path(name) / 'portable.py'
-            path.write_bytes(b'pass\r\n')
-            digest = source_digest({'portable.py': path})
-            path.write_bytes(b'pass\n')
-            self.assertEqual(digest, source_digest({'portable.py': path}))
+    def test_no_in_process_emulator(self):
+        import ast
+        root = Path(__file__).resolve().parents[1]
+        for path in (root/'src').rglob('*.py'):
+            for node in ast.walk(ast.parse(path.read_bytes())):
+                if isinstance(node, ast.Import):
+                    names = [item.name for item in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    names = [node.module or '']
+                else:
+                    continue
+                self.assertFalse(any(n.split('.')[0]=='unicorn' for n in names), path)
+        self.assertFalse(any(p.suffix.lower() in ('.exe','.dll','.whl') for p in (root/'src').rglob('*')))
 
     def test_no_overwrite(self):
         from scripts.setup_engine import install
@@ -31,20 +33,22 @@ class EngineExport(TestCase):
                 install(folder)
             self.assertEqual([p.name for p in folder.iterdir()], ['keep'])
 
-    def test_modified_sources_or_launcher_refused(self):
-        from scripts.setup_engine import sources, copy_sources
+    def test_unverified_engine_cannot_disable_workshop(self):
+        from src.adapters import private
+        from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as name:
-            folder = Path(name).resolve()
-            exe = folder / 'env/Scripts/python.exe'
-            exe.parent.mkdir(parents=True)
-            exe.write_bytes(b'test')
-            copy_sources(folder, sources())
-            self.assertEqual(helper_digest(folder), PACKAGE_ID)
-            (folder / 'worker.py').write_bytes(b'pass')
-            self.assertNotEqual(helper_digest(folder), PACKAGE_ID)
-            exe.write_bytes(b'changed')
-            with self.assertRaises(ValueError):
-                helper_digest(folder)
+            root = Path(name)
+            (root/'nms-engine-cli.exe').write_bytes(b'bad')
+            model = Mock()
+            model.request.return_value = dict(build=private.BUILD,manifest=private.BANKS)
+            model.rows = [dict(options=range(4)) for _ in range(99)]+[dict(options=range(11))]
+            with patch('src.adapters.glyphs.load',return_value={}), \
+                 patch.object(private,'find_game',return_value=root), patch.object(private,'verify_build'), \
+                 patch.object(private,'LocalModel',return_value=model):
+                source = installed_source(root)
+            self.assertEqual(source.status,'resources')
+            self.assertIs(source.model, model)
+            self.assertIsNone(source.provider)
 
     def test_missing_and_unrecognised_build(self):
         with tempfile.TemporaryDirectory() as name, patch.dict(os.environ, NMS_GAME_DIR=name):

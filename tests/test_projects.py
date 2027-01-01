@@ -119,14 +119,14 @@ class Projects(unittest.TestCase):
         with serve(lambda _:None,self.root,source) as server:
             api=server.dispatch
             doc=blank()
-            doc['filter'].update(must=['jets.1'],prefer=[dict(id='eye.single',weight=1)])
+            doc['filter'].update(must=['M=1'],prefer=[dict(id='eye.single',weight=1)])
             row=dict(identity=list(source.identity),hits=[
-                dict(portal='older',jetCount=1),dict(portal='newer',jetCount=1,facts={'eye.single':True}),
-                dict(portal='latest',jetCount=1,facts={'eye.single':True}),dict(portal='excluded',jetCount=3)])
+                dict(portal='older',colours={'M':'1'}),dict(portal='newer',colours={'M':'1'},facts={'eye.single':True}),
+                dict(portal='latest',colours={'M':'1'},facts={'eye.single':True}),dict(portal='excluded',colours={'M':'3'})])
             results=api.results(row,doc)
             self.assertEqual([h['portal'] for h in results['items']],['newer','latest','older'])
             self.assertEqual(results['latestPortal'],'latest')
-            for hits in ([],[dict(jetCount=3)],[dict(jetCount=1)]):
+            for hits in ([],[dict(colours={'M':'3'})],[dict(colours={'M':'1'})]):
                 self.assertIsNone(api.results(dict(row,hits=hits),doc)['latestPortal'])
 
     def test_region_upgrade_keeps_old_database_and_library_out_of_new_results(self):
@@ -322,7 +322,7 @@ class Projects(unittest.TestCase):
             api(dict(action='collect', id=pid, portal=row['hits'][0]['portal']))
             library = api.library.db.read_bytes()
             new = deepcopy(row['doc'])
-            new['filter']['must'] = ['jets.3']
+            new['filter']['must'] = ['landing.basic']
             with self.assertRaises(ValueError):
                 api(dict(action='save', id=pid, doc=new))
             self.assertEqual(row, self.store.get(pid))

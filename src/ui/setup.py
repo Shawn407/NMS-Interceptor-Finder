@@ -11,13 +11,13 @@ if __package__.startswith('src.'):
     from ..adapters.installation import find_game, verify_build
     from ..adapters.private import installed_source
     from ..adapters import offline, mirrors
-    from ..adapters.bootstrap import ROOT, SetupError, install_reader, file_error
+    from ..adapters.bootstrap import ROOT, SetupError, install_reader, file_error, verified_executable
 else:
     from release import VERSION, REPOSITORY
     from adapters.installation import find_game, verify_build
     from adapters.private import installed_source
     from adapters import offline, mirrors
-    from adapters.bootstrap import ROOT, SetupError, install_reader, file_error
+    from adapters.bootstrap import ROOT, SetupError, install_reader, file_error, verified_executable
 
 def settings_path():
     return Path(os.environ['LOCALAPPDATA']) / 'NMS-Interceptor-Finder-Public' / 'settings.json'
@@ -68,7 +68,7 @@ def open_repository():
 
 
 def choose_components():
-    """GetOpenFileNameW, with multi-selection, no shell execution and no cwd change."""
+    """Single ZIP only. No shell execution or change of working directory."""
     import ctypes as ct
     from ctypes import wintypes as wt
     if os.name != 'nt':
@@ -93,20 +93,17 @@ def choose_components():
     buf = ct.create_unicode_buffer(32768)
     form = OpenFileName(lStructSize=ct.sizeof(OpenFileName), nMaxFile=len(buf),
                         lpstrFile=ct.cast(buf, wt.LPWSTR), lpstrTitle='导入离线组件包',
-                        lpstrFilter='离线组件包或原始组件 (*.zip;*.whl)\0*.zip;*.whl\0\0',
-                        nFilterIndex=1, Flags=0x80000 | 0x200 | 0x1000 | 0x800 | 0x8 | 0x4 | 0x2000000)
+                        lpstrFilter='独立引擎包 (*.zip)\0*.zip\0\0',
+                        nFilterIndex=1, Flags=0x80000 | 0x1000 | 0x800 | 0x8 | 0x4 | 0x2000000)
     if not dialog.GetOpenFileNameW(ct.byref(form)):
         if dialog.CommDlgExtendedError():
             raise SetupError('文件选择窗口未能打开，请重试或把组件包放到程序旁边再启动。')
         return ()
-    first, *names = buf[:].split('\0\0', 1)[0].split('\0')
-    return tuple(Path(first) / n for n in names) if names else (Path(first),)
+    return (Path(buf.value),)
 
 
 def components():
-    return [dict(name=n.split('-')[0], filename=n,
-                 url=mirrors.MIRRORS[0][1] + '/' + n.split('-')[0] + '/')
-            for n in offline.specs()]
+    return [dict(name=label, filename=offline.PACK_NAME, url=url) for label,url in mirrors.endpoints()]
 
 
 class Configuration:
@@ -119,23 +116,22 @@ class Configuration:
         self.cancel = Event()
         self.thread = None
         self.ready = source.status == 'ready'
-        self.engine = self.ready or (root / 'worker.py').is_file()
-        self.game = self.ready or bool(find_game())
+        self.resources = self.ready or source.status == 'resources'
+        self.engine = self.ready or verified_executable(root) is not None
+        self.game = self.resources or bool(find_game())
         self.revision = 0
         self.busy = self.failed = False
         self.percent = 100 if self.ready else 0
         self.message = ''
         self.diagnostics = ()
-        self.pending = {}
         self.desktop = desktop if desktop is not None else (ROOT.parent if (ROOT / 'python314._pth').is_file() else None)
         if not self.ready:
-            if self.engine and self.game:
+            if not self.game:
+                self.message = '没找到游戏，请手动选择游戏文件夹。'
+            elif self.resources or source.status in ('incompatible','unverified'):
                 self.message = source.reason
-                self.failed = source.status != 'incompatible'
-            elif not self.game:
-                self.message = '没找到游戏，请手动选择游戏文件夹。' + ('' if self.engine else '首次可联网下载约 38 MB，也可导入离线组件。')
             else:
-                self.message = '已找到游戏。首次可联网下载约 38 MB，或直接导入离线组件。'
+                self.message = '已找到游戏。可从 GitHub 下载独立引擎，也可从 Q 群 1136223291 获取离线包。'
 
         if not self.engine and self.desktop is not None:
             try:
@@ -150,10 +146,10 @@ class Configuration:
     def status(self):
         with self.lock:
             return dict(available=True, engine=self.engine, game=self.game, ready=self.ready,
-                        busy=self.busy, progress=self.percent, message=self.message,
+                        resources=self.resources, busy=self.busy, progress=self.percent, message=self.message,
                         failed=self.failed, revision=self.revision, version=VERSION, repository=REPOSITORY,
                         diagnostics=list(self.diagnostics), components=[] if self.engine else components(),
-                        missing=[n for n in offline.specs() if n not in self.pending] if self.pending else [])
+                        missing=[])
 
     def __call__(self, request):
         action = request.get('action')
@@ -172,8 +168,8 @@ class Configuration:
         self.diagnostics = ()
         self.message = {
             'setupChoose':'请在弹出的窗口中选择游戏文件夹。',
-            'setupImport':'请选择一个离线组件包，或一个或多个 .whl 文件。',
-            'auto':'发现本地组件，正在自动配置，无需联网。',
+            'setupImport':'请选择 NMS-Engine-CLI-win64.zip。',
+            'auto':'已找到独立引擎包，正在自动配置，无需联网。',
         }.get(action, '正在准备运行环境…')
         self.thread = Thread(target=self._run, args=(action, paths), name='first-use', daemon=True)
         self.thread.start()
@@ -196,7 +192,7 @@ class Configuration:
             with self.lock:
                 self.diagnostics = exc.diagnostics
         except FileExistsError:
-            message, failed = '配置目录已存在。请先关闭其他窗口，再重试。已有文件会保留。', True
+            message, failed = '独立引擎目录已存在，未覆盖已有文件。请重启软件，若仍提示校验失败，请移开旧版目录后再导入。', True
         except OSError as exc:
             problem = file_error(exc)
             message, failed = str(problem), True
@@ -208,7 +204,7 @@ class Configuration:
             self.busy = False
             self.message = message
             self.failed = failed
-            if not failed and self.engine:
+            if not failed and (self.engine or self.resources):
                 self.percent = 100
 
     def _configure(self, action, paths):
@@ -226,26 +222,18 @@ class Configuration:
                     raise InterruptedError
                 remember_game(selected)
                 self.game = True
-                if not self.engine:
-                    return '已记住游戏位置。可联网下载约 38 MB 或导入离线组件。'
         elif not self.engine:
-            local = action in ('auto', 'setupImport')
-            if local:
+            options = {}
+            if action in ('auto', 'setupImport'):
                 paths = paths if action == 'auto' else choose_components()
                 if not paths:
                     return '未选择文件，可以重新导入或联网配置。'
-                self._progress(1, '正在校验本地组件，无需联网…')
-                checked = offline.collect(paths, self.cancel, automatic=action == 'auto')
-                with self.lock:
-                    self.pending.update(checked)
-                    remaining = len(offline.specs()) - len(self.pending)
-                    if remaining:
-                        return f'已校验 {len(self.pending)} 个组件，还缺 {remaining} 个。可继续导入或联网补齐。'
-            options = dict(supplied=self.pending, offline=local) if self.pending else {}
+                self._progress(1, '正在校验本地引擎，无需联网…')
+                data = offline.collect(paths, self.cancel, automatic=action == 'auto')
+                options = dict(supplied=data, offline=True)
             log = install_reader(self.root, self._progress, self.cancel, **options)
             with self.lock:
                 self.engine = True
-                self.pending.clear()
                 self.diagnostics = tuple(log) if isinstance(log, (list,tuple)) else ()
         with self.lock:
             if self.cancel.is_set():
@@ -258,21 +246,23 @@ class Configuration:
         source = installed_source(self.root)
         if source.status == 'incompatible':
             return '暂不支持当前游戏版本，请选择其他安装位置或到 GitHub 查看更新。'
-        if source.status != 'ready':
-            raise SetupError('引擎尚未启用。请检查游戏文件是否完整，再点重试。')
+        if source.status not in ('ready','resources'):
+            raise SetupError(source.reason or '未能读取飞船模型，请检查游戏文件或重新解压主程序。')
         try:
             with self.lock:
                 if self.cancel.is_set():
                     raise InterruptedError
                 self.activate(source)
-                self.ready = True
+                self.resources = True
+                self.ready = self.engine = source.status == 'ready'
                 self.revision += 1
         except BaseException:
             for worker in (source.provider, source.model):
                 if worker:
                     worker.close()
             raise
-        return '配置完成，正在打开原生工坊。'
+        return ('独立引擎已就绪，正在刷新…' if self.ready else
+                '已找到游戏，正在打开 3D 工坊。寻船和定位可单独配置引擎。')
 
     def close(self):
         with self.lock:

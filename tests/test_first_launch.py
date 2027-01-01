@@ -6,6 +6,7 @@ Installs the engine over HTTPS into a disposable profile. The optional flag
 opens the repository once in the system browser. No system settings change.
 """
 import argparse
+import re
 import json
 import os
 from pathlib import Path
@@ -14,17 +15,16 @@ from time import monotonic
 from unittest import SkipTest
 from zipfile import ZipFile
 
-from scripts.package import ARCHIVE, NAME, VERSION
+from scripts.package import NAME, VERSION
 from src.adapters.installation import find_game
-from src.adapters.private import helper_digest, PACKAGE_ID
-from tests.live import browser_api, optional_cli
+from src.adapters.offline import EXE, VERSION as CLI_VERSION, verified_executable
+from tests.live import browser_api, optional_cli, release_packages
 from tests.test_cards import _lucky
 from tests.test_editor import until
 from tests.test_exe import Family, attach, close_window, wait
 
 
 PROJECT = 'https://github.com/Shawn407/NMS-Interceptor-Finder'
-ROOT = Path(__file__).resolve().parents[1]
 
 
 def choose_folder(service, folder, *, component=False):
@@ -102,7 +102,10 @@ def extract(archive, folder):
             assert target.suffix.lower() not in {
                 '.whl', '.pak', '.mbin', '.dds', '.sqlite', '.db', '.gltf', '.glb',
             }
-            assert 'unicorn' not in info.filename.lower()
+            assert not any(x in info.filename.lower() for x in ('unicorn','nms-engine-cli.exe','__pycache__'))
+            if info.filename.endswith('.py'):
+                content=bundle.read(info)
+                assert not re.search(rb'(?m)^\s*(?:from|import)\s+unicorn\b',content),info.filename
         bundle.extractall(folder)
     exe, = folder.glob('*/' + NAME + '.exe')
     service = exe.parent / 'runtime/python.exe'
@@ -131,8 +134,21 @@ def setup(page, family, game, settings):
     assert state['available'] and not any(state[k] for k in ('engine', 'game', 'ready', 'busy')), state
     page.click('#setupChoose')
     choose_folder(family.service, game)
-    until(page, "api('setupStatus').then(s=>s.game && !s.busy)", 30)
+    # Choosing a game now activates the workshop before the CLI is installed.
+    # Wait for the new document to avoid racing its scheduled reload.
+    for _ in range(450):
+        try:
+            if page.evaluate("typeof init!=='undefined' && init?.setup?.resources "
+                             "&& init.source?.modelReady && !init.setup.busy"):
+                break
+        except Exception as exc:
+            if 'Execution context was destroyed' not in str(exc):
+                raise
+        page.wait_for_timeout(100)
+    else:
+        raise AssertionError('选择游戏后工坊未就绪')
     assert Path(json.loads(settings.read_bytes())['gameDirectory']) == game
+    page.click('#searchTab')
     page.wait_for_selector('#setupInstall', timeout=10000)
     start = monotonic()
     page.click('#setupInstall')
@@ -161,10 +177,10 @@ def setup(page, family, game, settings):
         family.active()
     else:
         raise AssertionError(('等待安装超时', state))
-    assert len(progress) >= 2 and progress == sorted(progress), progress
+    assert progress == sorted(progress), progress
     print('引擎安装完成', round(monotonic()-start, 2), 's', flush=True)
     print('下载详情', state['diagnostics'], flush=True)
-    assert len([s for s in state['diagnostics'] if '校验通过' in s]) == 7
+    assert len([s for s in state['diagnostics'] if '校验通过' in s]) == 1
 
 
 def check_ready(page, engine, family):
@@ -185,13 +201,14 @@ def check_ready(page, engine, family):
     status = page.evaluate("api('setupStatus')")
     assert status['ready'] and status['game'] and status['engine'] and not status['busy'], status
     assert status['version'] == VERSION and status['repository'] == PROJECT
-    assert helper_digest(engine) == PACKAGE_ID
+    assert verified_executable(engine) == engine / EXE
     processes = family.active()
-    assert 'model' in processes.values()
     for proc in processes:
         path = Path(proc.exe())
         if path.name.lower() == 'python.exe':
-            assert path.is_relative_to(engine) or path == Path(family.service.exe()), path.name
+            assert path == Path(family.service.exe()), path.name
+        if path.name.lower() == EXE:
+            assert path == engine / EXE
     print('原生模型、符文、独立引擎和已保存目录可用', flush=True)
 
 
@@ -227,7 +244,7 @@ def check(archive, open_link):
         local.mkdir()
         roaming.mkdir()
         settings = local / 'NMS-Interceptor-Finder-Public/settings.json'
-        engine = local / 'NMS-Interceptor-Finder-Engine'
+        engine = local / 'NMS-Engine-CLI' / CLI_VERSION
         for first in (True, False):
             with TemporaryDirectory(prefix='Finder-EXE-') as name:
                 data = Path(name).resolve()
@@ -244,10 +261,10 @@ def check(archive, open_link):
                     if first:
                         assert not engine.exists() and not settings.exists()
                         setup(page, family, game, settings)
-                        installed = (engine / 'worker.py').stat().st_mtime_ns
+                        installed = (engine / EXE).stat().st_mtime_ns
                     check_ready(page, engine, family)
                     if not first:
-                        assert (engine / 'worker.py').stat().st_mtime_ns == installed
+                        assert (engine / EXE).stat().st_mtime_ns == installed
                         assert Path(json.loads(settings.read_bytes())['gameDirectory']) == game
                         page.click('#searchTab')
                         until(page, "!$('lucky').disabled", 40)
@@ -266,7 +283,7 @@ def check(archive, open_link):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='解压后测试首次配置、激活和再次启动')
-    parser.add_argument('archive', nargs='?', type=Path, default=ROOT / 'dist' / ARCHIVE)
+    parser.add_argument('archive', nargs='?', type=Path, default=release_packages()[0])
     parser.add_argument('--open-link', action='store_true', help='另点一次 GitHub 按钮并打开系统浏览器')
     args = parser.parse_args()
     optional_cli(check, args.archive, args.open_link)
